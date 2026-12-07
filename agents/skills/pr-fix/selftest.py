@@ -589,6 +589,8 @@ def test_review_asks_netzenbot_reviewer_through_the_requested_reviewers_api():
 
     def fake(*args, **kwargs):
         calls.append(args)
+        if "graphql" in args:
+            return reviews_answer()
         return SimpleNamespace(stdout="", stderr="", returncode=0)
 
     pr_fix.run = fake
@@ -596,12 +598,66 @@ def test_review_asks_netzenbot_reviewer_through_the_requested_reviewers_api():
         code, out = quietly(pr_fix.review, SimpleNamespace(number=12, url="https://github.com/brave/bravebot/pull/12"))
     finally:
         pr_fix.run = real
-    assert code == 0 and calls == [
-        (
-            "gh", "api", "--method", "POST", "repos/brave/bravebot/pulls/12/requested_reviewers",
-            "-f", "reviewers[]=netzenbot-reviewer",
-        )
-    ], (calls, out)
+    assert code == 0 and calls[0] == (
+        "gh", "api", "--method", "POST", "repos/brave/bravebot/pulls/12/requested_reviewers",
+        "-f", "reviewers[]=netzenbot-reviewer",
+    ), (calls, out)
+    assert [one for one in calls[1:] if "graphql" not in one] == [], "nobody is blocking, so nobody else is asked"
+
+
+def reviews_answer(*states, author="netzenbot"):
+    """What the GraphQL query answers for a pull request by `author` whose reviews are the (login, state) pairs."""
+    nodes = [
+        {"databaseId": at, "author": {"login": login} if login else None, "authorAssociation": "MEMBER", "state": state, "body": ""}
+        for at, (login, state) in enumerate(states, 1)
+    ]
+    data = {"data": {"repository": {"pullRequest": {
+        "author": {"login": author}, "reviewThreads": {"pageInfo": {"hasNextPage": False}, "nodes": []},
+        "reviews": {"nodes": nodes},
+    }}}}
+    return SimpleNamespace(stdout=json.dumps(data), stderr="", returncode=0)
+
+
+def review_with(answer, refuse=()):
+    """Run `review 12` with `answer` for the GraphQL query and a refusal for each login in `refuse`; the logins asked."""
+    asked, real = [], pr_fix.run
+
+    def fake(*args, **kwargs):
+        if "graphql" in args:
+            return answer
+        login = args[-1].removeprefix("reviewers[]=")
+        asked.append(login)
+        return SimpleNamespace(stdout="", stderr="HTTP 422" if login in refuse else "", returncode=1 if login in refuse else 0)
+
+    pr_fix.run = fake
+    try:
+        code, out = quietly(pr_fix.review, SimpleNamespace(number=12, url="u"))
+    finally:
+        pr_fix.run = real
+    return code, out, asked
+
+
+def test_review_asks_each_reviewer_whose_latest_review_requests_changes_to_review_again():
+    answer = reviews_answer(
+        ("ann", "CHANGES_REQUESTED"), ("bob", "CHANGES_REQUESTED"), ("bob", "APPROVED"),
+        ("cy", "CHANGES_REQUESTED"), ("cy", "COMMENTED"), ("dee", "APPROVED"), ("eve", "COMMENTED"),
+        ("netzenbot", "CHANGES_REQUESTED"), ("netzenbot-reviewer", "CHANGES_REQUESTED"), (None, "CHANGES_REQUESTED"),
+    )
+    code, out, asked = review_with(answer)
+    assert code == 0 and asked == ["netzenbot-reviewer", "ann", "cy"], (asked, out)
+    assert "requested ann on u" in out and "requested bob" not in out, out
+
+
+def test_a_reviewer_github_refuses_does_not_stop_the_others_and_fails_the_step():
+    answer = reviews_answer(("ann", "CHANGES_REQUESTED"), ("bob", "CHANGES_REQUESTED"))
+    code, out, asked = review_with(answer, refuse={"ann"})
+    assert code == 1 and asked == ["netzenbot-reviewer", "ann", "bob"], (asked, out)
+    assert "could not request ann on u:" in out and "requested bob on u" in out, out
+
+
+def test_review_fails_when_the_reviews_cannot_be_read():
+    code, out, asked = review_with(SimpleNamespace(stdout="", stderr="HTTP 502", returncode=1))
+    assert code == 1 and asked == ["netzenbot-reviewer"] and "could not read the reviews of u" in out, (asked, out)
 
 
 def reply_with(text, thread, runner):

@@ -21,7 +21,8 @@
                                         failed; `comments` prints it)
     pr-fix.py push <pr>                 push over the head `start` fetched, and nothing newer; refuses to
                                         make a signed pull request unsigned
-    pr-fix.py review <pr>               ask netzenbot-reviewer to review the pull request again
+    pr-fix.py review <pr>               ask netzenbot-reviewer, and each reviewer whose latest review
+                                        requests changes, to review it again
     pr-fix.py rerun <pr> --job ID       re-run one failing job, the id ending its link in `ci`
     pr-fix.py kind <n or URL> ...       say for each whether it is a pull request or an issue
     pr-fix.py issue <issue>             for an issue with no pull request yet: stop if one is open, else
@@ -148,6 +149,7 @@ THREADS = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      author { login }
       reviewThreads(first: 100) {
         pageInfo { hasNextPage }
         nodes {
@@ -309,7 +311,48 @@ def review(pr):
         print(f"could not request {REVIEWER} on {pr.url}:\n{pr_worktree.printed(done)}", file=sys.stderr)
         return 1
     print(f"requested {REVIEWER} on {pr.url}")
-    return 0
+    return rerequest_waiting(pr)
+
+
+def waiting_reviewers(data):
+    """The logins whose latest approving or blocking review is a request for changes, so the pull request stays
+    blocked until they review again. A comment-only review does not lift a block, so it is not counted. The
+    pull request's author, REVIEWER (which `review` requests first) and a login that is not a plain GitHub
+    login are left out."""
+    request = data["data"]["repository"]["pullRequest"]
+    latest = {}
+    for one in request["reviews"]["nodes"]:
+        if one["author"] and one["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            latest[one["author"]["login"]] = one["state"]
+    blocking = {login for login, state in latest.items() if state == "CHANGES_REQUESTED"}
+    skip = {REVIEWER, (request.get("author") or {}).get("login") or ""}
+    return sorted(one for one in blocking - skip if LOGIN.fullmatch(one))
+
+
+def rerequest_waiting(pr):
+    """Ask each reviewer whose review requests changes to review the pull request again. Each gets a request of
+    its own, so a login GitHub refuses does not stop the others."""
+    done = run(
+        "gh", "api", "graphql", "-f", f"query={THREADS}", "-F", f"owner={BASE_REPO.split('/')[0]}",
+        "-F", f"name={BASE_REPO.split('/')[1]}", "-F", f"number={pr.number}", check=False,
+    )
+    try:
+        logins = waiting_reviewers(json.loads(done.stdout))
+    except (ValueError, KeyError, TypeError):
+        print(f"could not read the reviews of {pr.url}:\n{pr_worktree.printed(done)}", file=sys.stderr)
+        return 1
+    failed = 0
+    for login in logins:
+        one = run(
+            "gh", "api", "--method", "POST", f"repos/{BASE_REPO}/pulls/{pr.number}/requested_reviewers",
+            "-f", f"reviewers[]={login}", check=False,
+        )
+        if one.returncode:
+            print(f"could not request {login} on {pr.url}:\n{pr_worktree.printed(one)}", file=sys.stderr)
+            failed = 1
+        else:
+            print(f"requested {login} on {pr.url}")
+    return failed
 
 
 def check_key(check):
