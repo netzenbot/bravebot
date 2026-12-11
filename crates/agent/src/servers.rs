@@ -54,6 +54,8 @@ mod openshell;
 #[cfg(test)]
 mod plugin_tests;
 mod policy_view;
+#[cfg(test)]
+mod recipe_tests;
 mod runner;
 
 #[cfg(all(unix, test))]
