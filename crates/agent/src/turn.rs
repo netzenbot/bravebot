@@ -7405,6 +7405,143 @@ mod tests {
         );
     }
 
+    /// DELEGATE-38. A delegate the person stopped leaves its task `stopped` whether it returned a
+    /// report or an error, so a task that depends on it does not start on work that may be half
+    /// done. The same delegate not stopped by the person is `finished` with a report and `failed`
+    /// with an error.
+    ///
+    /// Rejects: a collection that ignores `was_honoured()` and records `finished` for a report or
+    /// `failed` for an error of a delegate the person stopped.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegate_the_person_stopped_leaves_its_task_stopped_and_its_dependent_waiting() {
+        use bravebot_core::board::Status;
+        type Joined = (
+            crate::delegate::Ended,
+            crate::outcome::Spent,
+            Vec<crate::timing::Interval>,
+            Vec<crate::timing::Interval>,
+        );
+        let status_after = |reported: bool, honoured: bool| {
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "collect a delegate the person stopped");
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::default(),
+                &mut sink,
+            )
+            .expect("policy");
+            let seeded = policy.vouched();
+            let declared = |id: &str, after: &[&str]| bravebot_core::board::Declared {
+                id: id.to_string(),
+                title: id.to_string(),
+                instruction: format!("do {id}"),
+                dependencies: after.iter().map(|d| (*d).to_string()).collect(),
+                kind: "reader".to_string(),
+                isolation: None,
+            };
+            let mut conversation = Conversation::new();
+            conversation.declare_board(
+                bravebot_core::board::Board::declare(vec![
+                    declared("a", &[]),
+                    declared("b", &["a"]),
+                ])
+                .expect("a board"),
+            );
+            conversation.board_mut().started(0, DelegateId::nth(1));
+            let stop = bravebot_core::cancel::DelegateStop::new();
+            if honoured {
+                stop.request();
+                stop.honour();
+            }
+            let mut reporter = crate::report::RecordingReporter::default();
+            std::thread::scope(|scope| {
+                let handed = seeded.clone();
+                let answered = scope.spawn(move || -> Joined {
+                    let delegated = match reported {
+                        true => Ok(crate::delegate::Delegated {
+                            report: bravebot_core::value::Labelled::trusted(
+                                "THE REPORT SAYS IT IS ALL DONE".to_string(),
+                            ),
+                            kind: "reader".to_string(),
+                            usage: Default::default(),
+                            cache_misses: Default::default(),
+                            budgeted_tokens: 0,
+                            requests: 0,
+                        }),
+                        false => Err(TurnError::Cancelled { attempts: None }),
+                    };
+                    (
+                        crate::delegate::Ended {
+                            delegated,
+                            vouched: handed,
+                            notices: Vec::new(),
+                            // Well short of the bound, so only the person's stop can decide.
+                            rounds: 1,
+                            took: Duration::from_millis(900),
+                            worked: Default::default(),
+                        },
+                        Default::default(),
+                        Vec::new(),
+                        Vec::new(),
+                    )
+                });
+                let mut delegates = vec![Working {
+                    join_started: None,
+                    id: DelegateId::nth(1),
+                    seeded: seeded.clone(),
+                    checkout: None,
+                    rounds: 5,
+                    budget: None,
+                    stop,
+                    batch: super::Batch::alone(DelegateId::nth(1)),
+                    handle: answered,
+                }];
+                collect_delegates(
+                    &mut delegates,
+                    &mut policy,
+                    &mut conversation,
+                    &mut reporter,
+                    &mut crate::outcome::Spent::default(),
+                    true,
+                    &mut crate::timing::DelegateWait::default(),
+                    &mut Elapsed::default(),
+                    &mut Vec::new(),
+                    &mut Worked::default(),
+                    0,
+                    tools::Beside::every(),
+                )
+                .expect("collected");
+            });
+            (
+                conversation.board().tasks()[0].status(),
+                conversation.board().next_ready(),
+            )
+        };
+        assert_eq!(
+            status_after(true, true),
+            (Status::Stopped, None),
+            "a report from a delegate the person stopped was recorded finished"
+        );
+        assert_eq!(
+            status_after(false, true),
+            (Status::Stopped, None),
+            "an error from a delegate the person stopped was recorded failed"
+        );
+        assert_eq!(
+            status_after(true, false),
+            (Status::Finished, Some(1)),
+            "a report from a delegate nobody stopped was not recorded finished"
+        );
+        assert_eq!(
+            status_after(false, false).0,
+            Status::Failed,
+            "an error from a delegate nobody stopped was not recorded failed"
+        );
+    }
+
     /// DELEGATE-29 where the report is quarantined. The sentence about a spent token budget is
     /// the driver's own and sits beside the report, so the planner reads the same words whether it
     /// is shown the text or handed a reference to it. An untrusted report is given here directly,

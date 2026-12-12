@@ -3318,6 +3318,43 @@ mod tests {
         assert_eq!(stored.message.content.text(), "what is 2 + 2?");
     }
 
+    /// A session record written before the board was kept has no `board` key. It reads, and the
+    /// conversation resumes with an empty board (COMPAT-001).
+    ///
+    /// Rejects: a `board` field with no `#[serde(default)]`, which makes every older record
+    /// unreadable.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_record_written_before_the_board_was_kept_resumes_with_an_empty_board() {
+        let mut conversation = Conversation::new();
+        conversation.push(Message::user("what is 2 + 2?"));
+        conversation.declare_board(
+            bravebot_core::board::Board::declare(vec![bravebot_core::board::Declared {
+                id: "one".to_string(),
+                title: "a title".to_string(),
+                instruction: "an instruction".to_string(),
+                dependencies: Vec::new(),
+                kind: "reader".to_string(),
+                isolation: None,
+            }])
+            .expect("a board of one task"),
+        );
+
+        let mut written = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        let fields = written.as_object_mut().expect("an object");
+        fields.remove("board").expect("a declared board is written");
+
+        let older: Snapshot = serde_json::from_value(written).expect("an older record reads");
+        assert!(older.board.is_empty());
+
+        let resumed = Conversation::restored(older);
+        assert!(resumed.board().is_empty());
+        assert_eq!(
+            resumed.messages()[0].message.content.text(),
+            "what is 2 + 2?"
+        );
+    }
+
     /// A session that outlives the process has to come back as what it was, integrity included.
     #[test]
     fn a_conversation_survives_being_written_down() {

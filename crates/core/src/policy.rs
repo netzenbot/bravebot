@@ -3685,8 +3685,9 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     ///
     /// Called once as the turn starts, straight after [`Policy::with_delegate_bound`] and before
     /// any delegate holds a place. Like the bound it is the turn's own: a run that is a delegate
-    /// draws on the tree its spec carries and cannot change it by calling this. Nothing reads it
-    /// yet beyond [`Policy::swarm`], so with it off or on delegation behaves as it did.
+    /// draws on the tree its spec carries and cannot change it by calling this. The team gates
+    /// ([`Policy::swarm`] is what they read) refuse every `team_board` and team message call unless
+    /// it is on.
     pub fn with_swarm(mut self, swarm: bool) -> Self {
         if self.at.is_none() {
             self.tree = self.tree.with_swarm(swarm);
@@ -27652,6 +27653,13 @@ five
             private.instruction = Labelled::new("what was read".into(), Label::trusted_private());
             assert_eq!(refused(vec![private]).principle, Principle::Confinement);
 
+            let mut private_title = proposed_task("one", &[], "reader");
+            private_title.title = Labelled::new("what was read".into(), Label::trusted_private());
+            assert_eq!(
+                refused(vec![private_title]).principle,
+                Principle::Confinement,
+                "a private title was taken"
+            );
             for (board, said) in [
                 (
                     vec![

@@ -1180,7 +1180,8 @@ definition gets its parent's list as built when it was spawned. The definition's
 **The refusal.** The driver refuses a call to a tool the kind does not allow at dispatch, before
 any tool arm, before the write-mode and approval steps and before anyone is asked. The names
 refused are: a tool the delegate's held capability set does not reach; a name in `NEVER_DELEGATED`
-(14 names); `advisor`, `message_session` and `propose_plan`; `spawn_agent` where the delegate may
+(15 names); `advisor`, `message_session` (except for a delegate of a swarm, which may send text
+to a task on its own board, [DELEGATE-42](#DELEGATE-42)) and `propose_plan`; `spawn_agent` where the delegate may
 not delegate ([DELEGATE-7](#DELEGATE-7)); `lsp` in a checkout; and a name outside the definition's
 `tools:` line. The refusal text names the tool, says the kind may not call it, and says it can
 call the other tools it was given. The trail records one denial. A refused call asks nobody and
@@ -2091,6 +2092,7 @@ running delegates and the bounds. It reads no report and no message.
 `verified-by: bravebot_agent::team_board::a_board_start_with_room_for_every_task_is_refused_nothing`
 `verified-by: bravebot_agent::team_board::a_task_refused_for_good_does_not_hold_back_the_independent_tasks_listed_after_it`
 `verified-by: bravebot_agent::turn::a_delegate_that_used_its_whole_bound_leaves_its_task_stopped_and_its_dependent_waiting`
+`verified-by: bravebot_agent::turn::a_delegate_the_person_stopped_leaves_its_task_stopped_and_its_dependent_waiting`
 
 <a id="DELEGATE-39"></a>
 ### DELEGATE-39: a board with a cycle, an unknown id or a repeated id is refused when it is written
@@ -2139,6 +2141,7 @@ Saving the board again writes the words back as they were read.
 `verified-by: bravebot_core::board::an_edited_record_restores_no_board_or_a_waiting_task`
 `verified-by: bravebot_core::board::a_restored_report_is_untrusted_and_is_written_back_as_it_was_read`
 `verified-by: bravebot_agent::team_board::a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again`
+`verified-by: bravebot_agent::conversation::a_record_written_before_the_board_was_kept_resumes_with_an_empty_board`
 
 <a id="DELEGATE-42"></a>
 ### DELEGATE-42: a delegate of a swarm may send text to a task on its own board, and only text
