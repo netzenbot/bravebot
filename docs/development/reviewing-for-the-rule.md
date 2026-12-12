@@ -261,7 +261,7 @@ covered by this paragraph.
 The reason in the sentence for a checkout's refused filesystem entry (SANDBOX-25) is chosen from
 the entry's spelling by `resolve` in `bravebot-sandbox`, which already decides from that spelling
 whether the entry is refused. It is a branch on bytes a checkout wrote whose result reaches the
-planner. It is one of five sentences the driver wrote, it carries no byte of the entry, and it
+planner. It is one of six sentences the driver wrote, it carries no byte of the entry, and it
 changes no effect, so it is recorded under Known costs in
 [specs/labels.md](../specs/labels.md) and is not counted among the twelve. A sentence that put any part of the
 spelling in it, a reason outside the closed set, or a choice made from the spelling for another
@@ -289,15 +289,33 @@ would be a violation of shape 1.
 file name is UTF-8). They only add a refusal or a question, and neither reads file bytes. A change
 that read a file's content to decide either one would be a violation of shape 1.
 
+`Workspace::names_of_a_linked_file` and its use in `refused_source` are the same class. The link
+count, device and inode of the file a `<` source lands on, and the names the walk of the open
+directories finds with that identity, decide whether the source is judged under another name and
+whether it is refused because a name was not found. They add a refusal, and nothing from a file's
+bytes or from a name is spelled into a label or a sentence. A change that read a file's content to
+decide either one would be a violation of shape 1.
+
+`Workspace::second_paths_of_a_landing` and its use in `refused_source` are the same class. They
+compare the device and inode of the directories above where a `<` source lands with those of the
+working directory and the added directories, and they branch on path ancestors and on whether a
+name is UTF-8. The source is then judged under its spelling beneath each open directory that is the
+same directory. It adds a refusal, and no file's bytes are read. A change that read a file's
+content to decide it would be a violation of shape 1.
+
 The wording of the refusal `refused_source` gives for a `<` source in a `run` line depends on where
 a link leads and on whether a path exists. That is the same class as the `.git` and `hard_links()`
 exceptions above: a path and file system metadata, and never file bytes.
 
 The same holds for whether a `run` line is refused for standing for more than 100 names, or for
-reading more than 4,096 directories (CMDLINE-4). The compile compares how many names the patterns
-matched with the bound, and the refusal states the cap and no count taken from the directory, so
-no number out of a directory nobody vouched for is spelled into a sentence the driver writes. What
-remains is one bit per call, whether the count passed the bound, which
+reading more than 4,096 directories (CMDLINE-4), and for a pattern reaching a name that is not valid
+UTF-8. The compile compares how many names the patterns matched with the bound, and the refusal
+states the cap and no count taken from the directory, so
+no number out of a directory nobody vouched for is spelled into a sentence the driver writes. The
+refusal for a name that is not valid UTF-8 is one fixed sentence that carries no name, no
+rendering of one and no count. What
+remains is one bit per call, whether the count passed the bound or whether a name the pattern
+reaches is not text, which
 [specs/labels.md](../specs/labels.md) lists under Known costs. A change that spelled the count, or
 chose the sentence from a name, would be a violation of shape 1 or 3 and is not covered by this
 paragraph.
