@@ -38,7 +38,7 @@ guards:
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
       - crates/core/src/board.rs: 3
-      - crates/core/src/policy.rs: 163
+      - crates/core/src/policy.rs: 164
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/browser_group_aliases.rs: 1
@@ -103,7 +103,7 @@ guards:
       - crates/agent/src/tools/tests/editing.rs: 9
       - crates/agent/src/tools/tests/todos.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
-      - crates/agent/src/turn.rs: 11
+      - crates/agent/src/turn.rs: 12
       - crates/agent/src/workspace.rs: 19
       - crates/core/src/board.rs: 3
       - crates/tui/tests/sessions.rs: 4
