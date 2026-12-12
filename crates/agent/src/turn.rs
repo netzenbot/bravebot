@@ -7412,6 +7412,10 @@ mod tests {
     ///
     /// Rejects: a collection that ignores `was_honoured()` and records `finished` for a report or
     /// `failed` for an error of a delegate the person stopped.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one board, one delegate and its collection are built once for four cases"
+    )]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_delegate_the_person_stopped_leaves_its_task_stopped_and_its_dependent_waiting() {
