@@ -11010,7 +11010,7 @@ for line in sys.stdin:
         // What `start` does for a declaration that signs in, with the file a test names.
         let (outcome, hop) = handshake_remote(
             "mail",
-            url,
+            url.clone(),
             Vec::new(),
             Some(Box::new(nothing_stored)),
             declared.digest(),
@@ -11022,10 +11022,28 @@ for line in sys.stdin:
         let failure = outcome.err().expect("the server was started");
         assert!(matches!(failure, McpError::SignInNeeded), "{failure:?}");
         assert!(hop.is_none());
+        // Nothing can be waited for here: a request not made raises no event. `handshake_remote`
+        // has returned, so a request it made was written before it did, and the delay only gives a
+        // late connection time to arrive. The handshake after it, with no sign-in, shows the server
+        // reports a request it is sent.
         assert!(
             bodies.recv_timeout(Duration::from_millis(300)).is_err(),
             "a request reached the server before anyone signed in"
         );
+        let (reached, _) = handshake_remote(
+            "mail",
+            url,
+            Vec::new(),
+            None,
+            declared.digest(),
+            Timeouts::default(),
+            &[],
+            &[],
+        );
+        assert!(reached.is_ok(), "the server did not complete a handshake");
+        bodies
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the server was sent a request and did not report it");
     }
 
     /// SERVERS-30: a server whose handshake ended because the sign-in is needed, with no hop for

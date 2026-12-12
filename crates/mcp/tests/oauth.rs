@@ -92,6 +92,18 @@ fn ok(body: &str) -> String {
     reply("200 OK", body)
 }
 
+/// Shows that the server behind `seen` can receive, so a delay that found nothing there is not a
+/// listener that never answers: a request made to it now is read back within a deadline.
+fn shows_it_receives(url: &str, seen: &mpsc::Receiver<Seen>) {
+    let mut sink = RecordingSink::new();
+    let mut policy = policy(&mut sink);
+    HttpServer::new("remote", url)
+        .initialize(&mut policy, &Egress::new(), "bravebot", "0")
+        .expect("a handshake with no sign-in");
+    seen.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the server was sent a request and did not report it");
+}
+
 const INIT_OK: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"remote","version":"1"}}}"#;
 
 const NO_TOOLS: &str = r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}"#;
@@ -249,11 +261,15 @@ fn a_second_401_ends_as_needing_a_sign_in_after_two_requests() {
     assert!(matches!(failure, McpError::SignInNeeded), "{failure:?}");
     seen.recv().expect("the first");
     seen.recv().expect("the retry");
+    // Nothing can be waited for here: a request not made raises no event. `initialize` has
+    // returned, so any request it made was written before the call did, and the delay only gives a
+    // late third connection time to arrive. The request after it shows the server reports one.
     assert!(
         seen.recv_timeout(std::time::Duration::from_millis(300))
             .is_err(),
         "a third request was made"
     );
+    shows_it_receives(&url, &seen);
     assert_eq!(tokens.asked.lock().expect("asked").1.len(), 1);
 }
 
@@ -284,11 +300,14 @@ fn a_sign_in_that_ended_is_reported_as_needing_one_and_another_failure_is_not() 
         .initialize(&mut policy, &egress, "bravebot", "0")
         .expect_err("no sign-in");
     assert!(matches!(failure, McpError::SignInNeeded), "{failure:?}");
+    // As above: `initialize` has returned, so a request it made was written before it did, and no
+    // event announces a request that is not made.
     assert!(
         seen.recv_timeout(std::time::Duration::from_millis(300))
             .is_err(),
         "a request was sent with no token"
     );
+    shows_it_receives(&url, &seen);
 
     // A renewal that fails for another reason ends no sign-in.
     let (url, _) = serve(vec![reply("401 Unauthorized", "{}")]);
@@ -336,12 +355,16 @@ fn a_redirect_to_another_socket_is_refused_and_sends_it_neither_the_token_nor_an
         Some("Bearer the-access-token"),
         "the declared socket was not sent the token, so the hop below proves nothing"
     );
+    // `initialize` has returned, so a request to the other socket would have been written before
+    // it did, and no event announces a request that is not made. The request after the delay
+    // shows that socket reports what it is sent.
     assert!(
         reached
             .recv_timeout(std::time::Duration::from_millis(300))
             .is_err(),
         "something was sent to the other socket"
     );
+    shows_it_receives(&other, &reached);
     let asked = tokens.asked.lock().expect("asked");
     assert_eq!(asked.0, 1);
     assert!(asked.1.is_empty(), "a redirect was taken for a refusal");
@@ -458,6 +481,9 @@ fn metadata_that_cannot_be_used_is_a_closed_failure_and_a_redirect_is_not_follow
         let found = oauth::authorization_servers(&format!("{base}/mcp"));
         assert_eq!(found.expect_err(&response), expected, "{response}");
     }
+    // Every lookup above has returned, so a request to the other server would have been written
+    // before it did, and no event announces a request that is not made. The lookup after the delay
+    // shows that server reports what it is sent.
     assert!(
         elsewhere
             .1
@@ -465,6 +491,11 @@ fn metadata_that_cannot_be_used_is_a_closed_failure_and_a_redirect_is_not_follow
             .is_err(),
         "the redirect was followed"
     );
+    oauth::authorization_servers(&format!("{}/mcp", elsewhere.0)).expect("a list");
+    elsewhere
+        .1
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the other server was sent a request and did not report it");
 }
 
 /// The endpoints are read from the document of the issuer the person agreed to, and a document that
