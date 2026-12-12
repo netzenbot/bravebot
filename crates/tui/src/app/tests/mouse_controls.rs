@@ -1123,7 +1123,8 @@ fn a_click_on_the_still_active_row_does_what_status_typed_does_while_a_turn_runs
         // A session keeps its jobs between turns (RUN-15), so the job is still going in the next one.
         session.keep_jobs_between_turns();
         session.type_char('b');
-        session.submit().expect("the prompt is sent");
+        let sent = session.submit();
+        assert!(sent.is_some(), "the prompt is not sent");
         assert!(session.a_turn_is_running());
     };
     let (mut clicked, (row, column)) = with_the_still_active_row_drawn();
