@@ -1363,6 +1363,10 @@ fn gateway_route<'config>(
 
 /// Everything needed to talk to the backends this build can reach.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent settings, each resolved from its own key: one flag for each"
+)]
 pub struct Config {
     /// Bedrock configuration, when a settings file or the environment asked for it.
     ///
