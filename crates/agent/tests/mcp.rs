@@ -8173,6 +8173,7 @@ impl bravebot_mcp::oauth::Bearer for SignedIn {
 /// The regression it rejects: the moved server built with no source of tokens, which sends its
 /// handshake with no `Authorization` header and tells the person of the server's refusal.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_signed_in_server_moved_mid_session_asks_for_a_sign_in_where_it_moved() {
     let scratch = Scratch::new("move-signed-in");
     let moving = moving_declared(

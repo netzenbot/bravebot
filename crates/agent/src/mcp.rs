@@ -1572,6 +1572,55 @@ impl Session {
         }
     }
 
+    /// The server `server` reached at `url`, after its handshake there, or `None` with the person
+    /// told why it was not reached.
+    ///
+    /// A server the person signed in to is sent the access token of a sign-in made for the
+    /// declaration it moved to. None is stored for it until the person signs in there, so the
+    /// handshake ends as needing a sign-in, which is told in the sentence that names the command
+    /// (SERVERS-30).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the one caller holds the policy, the egress and the reporter as well as the fields of the move"
+    )]
+    fn moved_server_after_handshake<S: Sink, R: Reporter>(
+        policy: &mut Policy<'_, S>,
+        egress: &bravebot_net::Egress,
+        reporter: &mut R,
+        server: &Server,
+        url: &str,
+        declaration: &Declaration,
+        signed_in: bool,
+        startup: Duration,
+    ) -> Option<HttpServer> {
+        let alias = server.alias.as_str();
+        let mut moved = HttpServer::new(alias, url)
+            .with_headers(server.headers.clone())
+            .starting_within(startup);
+        if signed_in {
+            moved = moved.signed_in_with(Box::new(crate::mcp_oauth::StoredSignIn::open(
+                alias,
+                &declaration.digest().to_string(),
+            )));
+        }
+        let Err(error) = moved.initialize(policy, egress, "bravebot", env!("CARGO_PKG_VERSION"))
+        else {
+            return Some(moved);
+        };
+        match (policy.take_server_hop(), &error) {
+            (Some(_), _) => reporter.notice(t!(mcp_move_again, alias = alias)),
+            (None, McpError::SignInNeeded) => {
+                reporter.notice(crate::mcp_oauth::the_sign_in_is_needed(alias))
+            }
+            (None, _) => reporter.notice(t!(
+                mcp_move_no_handshake,
+                alias = alias,
+                reason = error.to_string()
+            )),
+        }
+        None
+    }
+
     /// Put where `alias`'s reply pointed to the person, and on a yes move the server there
     /// (SERVERS-11). Whether it moved, so the request may be made again to where it now is.
     ///
@@ -1658,34 +1707,18 @@ impl Session {
             return false;
         }
 
-        let mut moved = HttpServer::new(alias, url.as_str())
-            .with_headers(server.headers.clone())
-            .starting_within(startup);
-        // A server the person signed in to is sent the access token of a sign-in made for the
-        // declaration it moved to. None is stored for it until the person signs in there, so the
-        // handshake ends as needing a sign-in, which is told in the sentence that names the command
-        // (SERVERS-30).
-        if signed_in {
-            moved = moved.signed_in_with(Box::new(crate::mcp_oauth::StoredSignIn::open(
-                alias,
-                &declaration.digest().to_string(),
-            )));
-        }
-        if let Err(error) = moved.initialize(policy, egress, "bravebot", env!("CARGO_PKG_VERSION"))
-        {
-            match (policy.take_server_hop(), &error) {
-                (Some(_), _) => reporter.notice(t!(mcp_move_again, alias = alias)),
-                (None, McpError::SignInNeeded) => {
-                    reporter.notice(crate::mcp_oauth::the_sign_in_is_needed(alias))
-                }
-                (None, _) => reporter.notice(t!(
-                    mcp_move_no_handshake,
-                    alias = alias,
-                    reason = error.to_string()
-                )),
-            }
+        let Some(mut moved) = Self::moved_server_after_handshake(
+            policy,
+            egress,
+            reporter,
+            server,
+            &url,
+            &declaration,
+            signed_in,
+            startup,
+        ) else {
             return false;
-        }
+        };
 
         moved.set_bound(bound);
         // The digest of what is written where something is written, and otherwise of the address
