@@ -92,9 +92,10 @@ A planner that had read a page could otherwise choose, from it, what a team is t
 ### TEAMBOARD-4: with `swarm` off the tool is not offered, and a call to it by name is refused
 
 `team_board` is in the list of tools offered only when `swarm` is on ([DELEGATE-36](../delegation.md#DELEGATE-36)).
-With it off the list, the system prompt and every request are the bytes they are today. A call that
-names it anyway is answered as an unknown tool name. A delegate is never offered it, with swarm on or
-off: `delegate_may_call` and the dispatch arm leave it out, so the planner of the turn is the only
+With it off the list, the system prompt and every request hold no `team_board` entry and no mention of it. A call that
+names it anyway is answered as an unknown tool name. A delegate's tool list is its parent's, so with
+swarm on it holds `team_board`, and a delegate's call to it is answered as an unknown tool name:
+`delegate_may_call` and the dispatch arm leave it out, so the planner of the turn is the only
 context that writes a board.
 
 `verified-by: bravebot_core::policy::a_board_is_refused_where_swarm_is_off_and_accepted_where_it_is_on`

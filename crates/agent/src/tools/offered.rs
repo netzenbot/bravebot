@@ -2742,8 +2742,9 @@ pub fn team_may_call(
 ///
 /// Built here rather than in the table because with `swarm` off the planner's list holds no
 /// `team_board` entry, and a description naming a tool that is not on the list sends the planner to
-/// a name that is not there. A delegate is built from the table and the name is in
-/// [`NEVER_DELEGATED`](bravebot_core::delegate::NEVER_DELEGATED), so it is never offered it.
+/// a name that is not there. A delegate's list is its parent's, so it holds the entry with `swarm`
+/// on, and the name is in [`NEVER_DELEGATED`](bravebot_core::delegate::NEVER_DELEGATED), so dispatch
+/// answers a delegate's call to it as an unknown name.
 ///
 /// `kinds` is what `kind` accepts, the names of the delegate kinds this turn may start.
 pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String]) {
