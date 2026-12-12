@@ -569,7 +569,7 @@ mod tests {
         }
     }
 
-    /// SERVERS-30, SERVERS-11, #1535: the test that was asked for. A server whose metadata names a
+    /// SERVERS-30, SERVERS-11: a server whose metadata names a
     /// host the person was not told to expect is put to them, and on no nothing is sent to it: the
     /// authorization server named is shown, a no ends the command, and the stand-in was asked only
     /// for the declared server's own metadata. The same when the endpoints it names are another host

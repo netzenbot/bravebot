@@ -251,9 +251,9 @@ fn remote_section() -> &'static str {
 
 /// The page names every tool of the remote server that reaches outside the mailbox (its own
 /// annotation, `openWorldHint`, which is what sending is) and `create_filter`, and it makes no
-/// claim that the server lacks them. The regressions it rejects are the sentence the page
-/// carried before, that the server has no send tool, and a send tool the server lists that the
-/// page does not name, which a person writing the deny rules from the page would miss.
+/// claim that the server lacks them. The regressions it rejects are a page that says the server
+/// has no send tool, and a send tool the server lists that the page does not name, which a person
+/// writing the deny rules from the page would miss.
 #[test]
 fn the_remote_server_section_names_every_tool_that_sends_mail_and_claims_no_absence() {
     let section = remote_section();
