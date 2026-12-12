@@ -2034,8 +2034,9 @@ names an `isolation`, in a checkout of its own as `spawn_agent` does ([TEAMBOARD
 The planner writes the board with the `team_board` tool ([team-board.md](tools/team-board.md)). The
 call is refused when the context has met untrusted content ([DELEGATE-2](#DELEGATE-2)), as a call to
 `spawn_agent` is, so the ids, titles, instructions and dependencies are text a context that read
-nothing untrusted wrote. Only the planner of the turn the person is watching writes a board: no
-delegate is offered `team_board`, because a delegate's dispatch and its tool list leave it out
+nothing untrusted wrote. Only the planner of the turn the person is watching writes a board: a
+delegate's tool list is its parent's, so with `swarm` on it holds `team_board`, and dispatch answers
+a delegate's call to it as an unknown name
 ([TEAMBOARD-4](tools/team-board.md#TEAMBOARD-4)).
 
 Each task has one status from a closed set: `waiting`, `running`, `finished`, `failed` and
@@ -2182,7 +2183,9 @@ The driver keeps one inbox per delegate. A message goes only into the inbox of t
 no delegate reads another's. At the start of the receiver's next request the driver puts each
 waiting message in front of it in a frame the driver composes from a fixed template, giving the
 sender's task number and the label ([MSG-7](session-messages.md#MSG-7)). A receiver that has ended
-takes none, and the sender is told that the task has ended.
+takes none, and the sender is told that the task has ended. A task is ended from the moment its
+delegate's run returns, fails or panics, and not from the moment the planner collects the delegate, so
+a message sent in between is refused and none is held for a request the delegate will not make.
 
 The receiver cannot raise the label of what a message told it ([MSG-9](session-messages.md#MSG-9)).
 This version has no step that lowers a team message's label either: the label the sender's gate gave
@@ -2193,6 +2196,7 @@ receiver's context private, and a withheld one stays withheld.
 `verified-by: bravebot_core::policy::a_team_message_is_admitted_under_its_senders_label_and_cannot_be_raised`
 `verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
 `verified-by: bravebot_agent::tools::tests::team_board::a_message_to_a_task_whose_delegate_has_ended_is_refused_and_nothing_is_held`
+`verified-by: bravebot_agent::turn::a_task_takes_no_message_once_its_delegate_has_returned_and_before_it_is_collected`
 
 <a id="DELEGATE-45"></a>
 ### DELEGATE-45: a message carries no file, reference or quarantined content, starts nothing and changes nothing of its receiver

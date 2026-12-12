@@ -9666,6 +9666,86 @@ mod tests {
             assert_eq!(unasked, vec![Some(None); 4]);
         }
 
+        /// DELEGATE-44. A task takes no message once its delegate's run has returned, whether or
+        /// not the planner has collected the delegate yet, and a message held for it is dropped. The
+        /// sender is told the task has ended.
+        ///
+        /// Rejects: a task marked ended only where the planner collects its delegate, which queues a
+        /// message sent in between as held for a request the delegate never makes.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_task_takes_no_message_once_its_delegate_has_returned_and_before_it_is_collected() {
+            use crate::messages::TeamDelivery;
+            use bravebot_core::delegate::DelegateId;
+            use bravebot_core::label::Label;
+
+            let scratch = crate::testutil::scratch_dir("team-task-ends-with-its-run");
+            std::fs::create_dir_all(&scratch).unwrap();
+            let workspace = Workspace::new(&scratch).unwrap();
+            let config = configured(None);
+            let egress = Egress::new();
+            scripted::script(vec![said("done", &[], None)]);
+
+            let mail = std::sync::Arc::new(crate::messages::TeamMail::new(vec![
+                "one".to_string(),
+                "two".to_string(),
+            ]));
+            let (sender, receiver) = (DelegateId::nth(1), DelegateId::nth(2));
+            mail.started("one", sender);
+            mail.started("two", receiver);
+            let mut seeded = seeded_reader();
+            seeded.team = Some(crate::messages::Team::new(
+                std::sync::Arc::clone(&mail),
+                "two",
+                receiver,
+            ));
+            assert_eq!(
+                mail.send_under("one", "two", sender, Label::trusted_public(), "EARLY"),
+                TeamDelivery::Queued(Some(receiver)),
+                "a task whose delegate has not returned takes a message"
+            );
+
+            let ended = crate::delegate::run(
+                &seeded,
+                &config,
+                &egress,
+                &workspace,
+                None,
+                None,
+                Some(ACCOUNT_MODEL),
+                None,
+                crate::PermissionMode::Ask,
+                false,
+                &bravebot_config::Attribution::default(),
+                None,
+                None,
+                crate::exec::Deadlines::BUILT_IN,
+                false,
+                bravebot_sandbox::SandboxMode::default(),
+                None,
+                &Cancel::new(),
+                &mut crate::confirm::ApproveWrites,
+                &mut crate::report::IgnoreReports,
+                &mut bravebot_core::event::RecordingSink::new(),
+                None,
+                None,
+            );
+            scripted::clear();
+            ended.delegated.expect("the delegate answered");
+
+            // Nothing has collected the delegate: `TeamMail::ended` has not been called from the
+            // planner's side.
+            assert_eq!(
+                mail.send_under("one", "two", sender, Label::trusted_public(), "LATE"),
+                TeamDelivery::Ended(receiver),
+                "a message to a task whose delegate had returned was held"
+            );
+            assert!(
+                mail.take("two").is_empty(),
+                "a message held for a delegate that had returned was kept"
+            );
+        }
+
         /// What the kernel settles about a delegate before it exists, for a reader.
         fn seeded_reader() -> crate::delegate::Seeded {
             let mut trail = bravebot_core::event::RecordingSink::new();

@@ -711,6 +711,20 @@ impl FirstAnswered {
     }
 }
 
+/// Marks a team task ended when it is dropped, so the task takes no message from the moment its
+/// delegate's run returns, fails or panics, and not only from the moment the planner collects it
+/// (DELEGATE-44). A message sent in between is answered as ended and is not held for a request the
+/// delegate will not make.
+struct EndsItsTask(Option<crate::messages::Team>);
+
+impl Drop for EndsItsTask {
+    fn drop(&mut self) {
+        if let Some(team) = &self.0 {
+            team.mail.ended(team.id);
+        }
+    }
+}
+
 /// Opens the way for the other delegates of a call when it is dropped, so a first delegate that
 /// ends before it makes a request, fails, or whose thread panics does not hold the others for the
 /// whole bound.
@@ -947,6 +961,8 @@ pub fn run(
     mut servers: Option<crate::lsp::LanguageServers>,
 ) -> Ended {
     let began = std::time::Instant::now();
+    // Dropped when this function returns by any path, and when the thread unwinds.
+    let _ends_its_task = EndsItsTask(seeded.team.clone());
     let definition_model = seeded
         .spec
         .model()
