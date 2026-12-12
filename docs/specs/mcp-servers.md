@@ -3580,6 +3580,9 @@ declaration, from two terminals, share a file and a claim, and the later one rep
 `verified-by: bravebot_agent::servers::a_handshake_that_ended_for_a_sign_in_is_noted_with_the_command_that_signs_in`
 `verified-by: bravebot_skus::mcp_oauth::tests::every_sign_in_of_an_alias_is_forgotten_and_no_other_file`
 `verified-by: bravebot_cli::mcp::removing_a_server_removes_its_stored_sign_ins_and_no_other`
+`verified-by: bravebot_cli::mcp::a_remove_whose_sign_ins_cannot_be_removed_leaves_the_declaration`
+`verified-by: bravebot_cli::mcp_auth::no_client_id_ends_the_command_before_the_secret_is_asked_for_and_before_any_sign_in`
+`verified-by: bravebot_cli::mcp_auth::a_client_id_or_secret_that_is_refused_ends_the_command_with_no_sign_in`
 `verified-by: bravebot_cli::mcp_auth::a_sign_in_that_stopped_tells_the_person_to_run_this_command_again`
 `verified-by: bravebot_cli::mcp_auth::a_sign_in_asks_each_host_only_after_the_person_agreed_to_it_and_signs_in_under_what_was_shown`
 `verified-by: bravebot_cli::mcp_auth::anything_but_a_y_to_the_authorization_server_asks_it_nothing`

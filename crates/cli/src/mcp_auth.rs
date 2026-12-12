@@ -389,6 +389,8 @@ mod tests {
         log: &'a Log,
         issuers: Result<Vec<String>, Failed>,
         found: Found,
+        /// What the person types at the client secret question, or nothing.
+        secret: Option<Secret>,
     }
 
     impl Steps for Standing<'_> {
@@ -404,7 +406,7 @@ mod tests {
 
         fn secret(&self, _: &str) -> std::io::Result<Option<Secret>> {
             self.log.0.borrow_mut().push("secret".to_string());
-            Ok(Some(Secret::new("a-client-secret")))
+            Ok(self.secret.clone())
         }
 
         fn sign_in(
@@ -437,6 +439,7 @@ mod tests {
                 authorize: authorize.to_string(),
                 token: token.to_string(),
             },
+            secret: Some(Secret::new("a-client-secret")),
         }
     }
 
@@ -739,6 +742,102 @@ mod tests {
 
         assert!(!drawn.contains('\u{1b}'), "{drawn:?}");
         assert!(!drawn.contains('\u{202e}'), "{drawn:?}");
+    }
+
+    /// SERVERS-30: no client id typed ends the command as failed with the sentence that says one is
+    /// needed, before the client secret is asked for and before the browser flow starts, so nothing
+    /// is stored. The regression it rejects: an empty id passed on to the sign-in, which would start
+    /// a browser flow for a client nobody named.
+    #[test]
+    fn no_client_id_ends_the_command_before_the_secret_is_asked_for_and_before_any_sign_in() {
+        let directory = scratch("cli-mcp-auth-no-client");
+        let log = Log::default();
+        let steps = standing(
+            &log,
+            &[ISSUER],
+            "https://accounts.example/o/auth",
+            "https://oauth.example/token",
+        );
+
+        let (outcome, _) = authing(
+            &directory,
+            &steps,
+            Some(signed_in_declaration()),
+            "y\ny\n\n",
+            true,
+        );
+
+        let (ending, said) = outcome.expect_err("no client id");
+        assert_eq!(ending, Ending::Failed);
+        assert_eq!(said, t!(mcp_auth_no_client));
+        assert!(
+            !log.said()
+                .iter()
+                .any(|asked| asked == "secret" || asked.starts_with("sign-in")),
+            "{:?}",
+            log.said()
+        );
+    }
+
+    /// SERVERS-30: a client id that is not one printable word of at most 256 characters, and a client
+    /// secret that is not one either, end the command as an argument error with the sentence for that
+    /// value, and no sign-in is started. The regression it rejects: a value the client refuses being
+    /// passed on to the sign-in, which would put a browser flow in front of the person for a client
+    /// that cannot be used.
+    #[test]
+    fn a_client_id_or_secret_that_is_refused_ends_the_command_with_no_sign_in() {
+        let directory = scratch("cli-mcp-auth-bad-client");
+        let log = Log::default();
+        let steps = standing(
+            &log,
+            &[ISSUER],
+            "https://accounts.example/o/auth",
+            "https://oauth.example/token",
+        );
+        let too_long = "x".repeat(257);
+        for typed_id in ["two words", too_long.as_str()] {
+            let (outcome, _) = authing(
+                &directory,
+                &steps,
+                Some(signed_in_declaration()),
+                &format!("y\ny\n{typed_id}\n"),
+                true,
+            );
+
+            let (ending, said) = outcome.expect_err(typed_id);
+            assert_eq!(ending, Ending::Argument, "{typed_id:?}");
+            assert_eq!(said, t!(auth_google_client_id_refused), "{typed_id:?}");
+        }
+        assert!(
+            !log.said().iter().any(|asked| asked.starts_with("sign-in")),
+            "{:?}",
+            log.said()
+        );
+
+        // A secret the client refuses, with an id it accepts.
+        let log = Log::default();
+        let mut steps = standing(
+            &log,
+            &[ISSUER],
+            "https://accounts.example/o/auth",
+            "https://oauth.example/token",
+        );
+        steps.secret = Some(Secret::new("a secret with spaces"));
+        let (outcome, _) = authing(
+            &directory,
+            &steps,
+            Some(signed_in_declaration()),
+            ALL_THE_WAY,
+            true,
+        );
+        let (ending, said) = outcome.expect_err("a refused secret");
+        assert_eq!(ending, Ending::Argument);
+        assert_eq!(said, t!(auth_google_client_secret_refused));
+        assert!(
+            !log.said().iter().any(|asked| asked.starts_with("sign-in")),
+            "{:?}",
+            log.said()
+        );
     }
 
     /// A failure of the metadata is worded from a closed value and quotes nothing the server wrote.

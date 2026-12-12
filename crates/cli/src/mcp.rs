@@ -2415,6 +2415,44 @@ mod tests {
         assert!(outcome.is_err(), "the declaration was left");
     }
 
+    /// SERVERS-30: a `remove` whose stored sign-ins cannot be removed ends as failed, says
+    /// `mcp_remove_sign_in_failed` with the alias, and leaves the declaration, so the person can try
+    /// again. The sign-in directory is a regular file, which a listing of it refuses with something
+    /// other than not-found, with no permissions needed.
+    ///
+    /// The regressions it rejects: a `remove` that writes the declaration away before it removes the
+    /// sign-ins, after which nothing names the tokens, and one that ignores the failure of the
+    /// removal and says the server was removed.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_remove_whose_sign_ins_cannot_be_removed_leaves_the_declaration() {
+        let directory = scratch("remove-sign-ins-fail");
+        let (outcome, _) = typing(
+            &directory,
+            &["add", "mail", "--http", "https://mail.example/mcp"],
+            "n\n",
+        );
+        assert!(outcome.is_ok(), "{outcome:?}");
+        std::fs::write(directory.join("mcp-oauth"), "not a directory").expect("a file");
+
+        let (outcome, said) = typing(&directory, &["remove", "mail"], "");
+
+        let (ending, told) = outcome.expect_err("the remove succeeded");
+        assert_eq!(ending, Ending::Failed);
+        assert!(
+            told.starts_with(
+                "the stored sign-in of mail could not be removed, so mail was left declared: "
+            ),
+            "{told}"
+        );
+        assert!(
+            !said.contains(&t!(mcp_removed, alias = "mail")),
+            "the server was said to be removed: {said}"
+        );
+        let (outcome, _) = typing(&directory, &["get", "mail"], "");
+        assert!(outcome.is_ok(), "the declaration was removed: {outcome:?}");
+    }
+
     /// SERVERS-20: `get` says what a session would confine a local server to, before one starts it.
     /// The rows are the ones a session lists under `/status` for it, in the same words, and a row is
     /// there for the directory the declaration names, so a person can check a refusal from inside
