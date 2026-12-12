@@ -672,7 +672,7 @@ fn a_note_that_names_a_key_is_drawn_whole_with_its_target_or_not_at_all() {
 
 /// A session whose turn has ended with one background job still running, which the row above the box
 /// says is still active.
-fn with_a_job_running_after_the_turn() -> Session {
+pub(super) fn with_a_job_running_after_the_turn() -> Session {
     use bravebot_agent::report::JobEvent;
     let mut session = Session::new("kernel-enforced");
     session.type_char('a');
@@ -685,6 +685,15 @@ fn with_a_job_running_after_the_turn() -> Session {
         stop: bravebot_core::cancel::JobStop::new(),
     });
     session
+}
+
+/// The session of [`with_a_job_running_after_the_turn`] and the words the row is found by, for the
+/// table of targets.
+pub(super) fn with_the_session_still_active() -> (Session, String) {
+    (
+        with_a_job_running_after_the_turn(),
+        "still active".to_string(),
+    )
 }
 
 /// A click on the row that says the session is still active lists what is going on, as the pointer
@@ -703,11 +712,16 @@ fn a_click_on_the_still_active_row_asks_for_the_status_list() {
         assert_eq!(action, Action::Status, "a click {offset} cells in");
     }
 
+    // No frame is drawn after the job ends, so the record is the one the frame before wrote, and
+    // what stops the click is the target no longer standing.
     session.job(JobEvent::Ended {
         name: "job:1".to_string(),
         outcome: Outcome::Succeeded,
     });
-    drawn(&mut session);
+    assert!(
+        session.target_at(row, column).is_none(),
+        "the row is still a target after the last job ended"
+    );
     let action = click(&mut session, row, column);
     assert_ne!(
         action,

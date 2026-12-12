@@ -830,9 +830,9 @@ The row reads the driver's own tables and no content: the loop's number and next
 watches are live, and how many jobs are running. It names no line, path, command or output. The
 words for a loop are the ones the hint line uses ([LOOP-13](loop.md#LOOP-13)), read from one place,
 so the two cannot disagree. A job is said as `background job running`, because the line above the row
-says the turn is done and `in the background` read as a place and not as work still going on.
+says the turn is done, so a job is named as work going on and not as a place.
 
-A click on the row is a click on the pointer at its end: it runs `/status`, as typing the command
+A click on the row is a click on the pointer at its end ([MOUSE-29](mouse.md#MOUSE-29)): it runs `/status`, as typing the command
 would, and so lists each loop, watch and job. The row is the click target only while it is drawn,
 so a click on its cells after the last thing going on has ended does nothing.
 
