@@ -322,46 +322,10 @@ fn parse(reader: impl BufRead, project: &Path, stem: &str) -> Option<Found> {
 fn same_place(cwd: &str, project: &Path) -> bool {
     let recorded = Path::new(cwd);
     recorded == project
-        || (!names_a_network_path(cwd)
+        || (!bravebot_sandbox::rules::is_network_path(cwd)
             && recorded
                 .canonicalize()
                 .is_ok_and(|resolved| resolved == project))
-}
-
-/// Whether `named` spells a network path: two separators, each `\` or `/`, at its start, which
-/// is a share (`\\host\share`, `//host/share`), the verbatim form of one (`\\?\UNC\host\share`) or a
-/// device (`\\.\pipe\x`), or the native form `\??\UNC\host\share`. The verbatim form of a drive
-/// (`\\?\C:\work`, `\??\C:\work`) is spelled as a drive path, as `C:\work` is, and is not one.
-///
-/// It is judged from the text alone, on every host, so that a transcript is read alike wherever
-/// it is imported: a host that separates with `/` only reads `//x` as `/x`.
-fn names_a_network_path(named: &str) -> bool {
-    fn separator(c: char) -> bool {
-        c == '\\' || c == '/'
-    }
-    fn at_a_drive(text: &str) -> bool {
-        let mut chars = text.chars();
-        chars
-            .next()
-            .is_some_and(|letter| letter.is_ascii_alphabetic())
-            && chars.next() == Some(':')
-            && chars.next().is_none_or(separator)
-    }
-    if let Some(rest) = named
-        .strip_prefix(separator)
-        .and_then(|rest| rest.strip_prefix(separator))
-    {
-        let verbatim_drive = rest
-            .strip_prefix('?')
-            .and_then(|tail| tail.strip_prefix(separator))
-            .is_some_and(at_a_drive);
-        return !verbatim_drive;
-    }
-    named
-        .strip_prefix(separator)
-        .and_then(|rest| rest.strip_prefix("??"))
-        .and_then(|rest| rest.strip_prefix(separator))
-        .is_some_and(|tail| !at_a_drive(tail))
 }
 
 /// What the person typed, where an entry is that.
@@ -666,37 +630,6 @@ mod tests {
         assert!(parsed(&transcript(&doubled), &project).is_none());
         assert!(parsed(&transcript(&project.display().to_string()), &project).is_some());
         Ok(())
-    }
-
-    /// Rejects a classifier that misses a share spelling or refuses a drive path.
-    #[test]
-    fn a_recorded_directory_is_a_network_path_when_it_starts_with_two_separators() {
-        for named in [
-            "//host/share/x",
-            r"\\host\share\x",
-            r"\/host/share",
-            r"/\host/share",
-            r"\\?\UNC\host\share",
-            r"\\.\pipe\x",
-            r"\??\UNC\host\share",
-            r"//?/UNC/host/share",
-            "//",
-        ] {
-            assert!(names_a_network_path(named), "{named}");
-        }
-        for named in [
-            "/work/a",
-            "/work//a",
-            r"C:\work\a",
-            "C:/work/a",
-            r"\work\a",
-            r"\\?\C:\work\a",
-            r"\??\C:\work\a",
-            "a",
-            "",
-        ] {
-            assert!(!names_a_network_path(named), "{named}");
-        }
     }
 
     #[test]

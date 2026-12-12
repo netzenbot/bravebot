@@ -13,7 +13,7 @@ use crate::base::{Prelude, credential_locations, state_directories};
 use crate::policy::{
     SandboxPolicy, names_a_filesystem_root, spread_around, with_their_resolved_spelling,
 };
-use bravebot_filetype::network_path::is_network_path;
+pub use bravebot_filetype::network_path::is_network_path;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -157,7 +157,7 @@ pub enum Reason {
     NamesAVariable,
     /// It spells a network path, `\\host\share\x`, which Windows connects to the host of when the
     /// path is resolved. It is refused from its text, on every host, before the file system is
-    /// asked about it ([`names_a_network_path`]).
+    /// asked about it ([`is_network_path`]).
     NamesANetworkPath,
     /// Another entry decides the path: a refusal at the same path, or one the managed layer wrote.
     Overridden,
@@ -947,7 +947,7 @@ pub fn read_entry(spelled: &str, home: Option<&Path>, base: &Path) -> Result<Ent
     if starts_with_a_variable(spelled) {
         return Err(Reason::NamesAVariable);
     }
-    if names_a_network_path(Path::new(spelled)) {
+    if is_network_path(spelled) {
         return Err(Reason::NamesANetworkPath);
     }
     let (anchor, rest, absolute) = match spelled.strip_prefix('~') {

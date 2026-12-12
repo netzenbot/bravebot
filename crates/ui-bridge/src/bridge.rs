@@ -1545,7 +1545,7 @@ impl Bridge {
     fn new_session(&mut self, request: &Request) -> Result<Value, Failure> {
         let named = request.string("directory")?;
         // Before the file system is asked anything: on Windows `is_dir` on a share connects to its host.
-        if crate::attached::names_a_network_path(&named) {
+        if bravebot_filetype::network_path::is_network_path(&named) {
             return Err(Failure::bad_request(format!(
                 "{named} is a network path, and opening a session in one is refused"
             )));
