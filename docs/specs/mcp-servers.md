@@ -1581,6 +1581,8 @@ same line a no gives.
 `verified-by: bravebot_agent::mcp::a_server_moved_twice_is_reached_with_the_headers_and_token_at_each_destination`
 `verified-by: bravebot_agent::mcp::a_server_declared_without_credentials_is_moved_without_any`
 `verified-by: bravebot_agent::mcp::a_server_moved_with_an_unset_bearer_variable_is_moved_without_a_token`
+`verified-by: bravebot_agent::mcp::a_signed_in_server_moved_mid_session_asks_for_a_sign_in_where_it_moved`
+`verified-by: bravebot_agent::mcp_signed_in_move::a_signed_in_server_moved_mid_session_is_reached_with_the_sign_in_of_the_moved_declaration`
 `verified-by: bravebot_agent::mcp::a_moved_servers_headers_go_to_the_approved_destination_and_to_no_other_host`
 `verified-by: bravebot_agent::servers::a_server_moved_at_its_handshake_is_reached_with_the_headers_and_token_it_was_declared_with`
 `verified-by: bravebot_agent::servers::a_server_moved_at_its_handshake_with_an_unset_bearer_variable_is_moved_without_a_token`
@@ -3573,6 +3575,8 @@ declaration, from two terminals, share a file and a claim, and the later one rep
 `verified-by: bravebot_agent::servers::a_server_signed_in_to_with_no_sign_in_stored_is_not_started_and_is_sent_nothing`
 `verified-by: bravebot_agent::mcp::a_call_to_a_server_whose_sign_in_is_needed_names_the_command_that_signs_in`
 `verified-by: bravebot_agent::mcp::an_apply_steps_call_to_a_server_whose_sign_in_is_needed_names_the_command_that_signs_in`
+`verified-by: bravebot_agent::mcp::a_signed_in_server_moved_mid_session_asks_for_a_sign_in_where_it_moved`
+`verified-by: bravebot_agent::mcp_signed_in_move::a_signed_in_server_moved_mid_session_is_reached_with_the_sign_in_of_the_moved_declaration`
 `verified-by: bravebot_agent::servers::a_handshake_that_ended_for_a_sign_in_is_noted_with_the_command_that_signs_in`
 `verified-by: bravebot_skus::mcp_oauth::tests::every_sign_in_of_an_alias_is_forgotten_and_no_other_file`
 `verified-by: bravebot_cli::mcp::removing_a_server_removes_its_stored_sign_ins_and_no_other`
