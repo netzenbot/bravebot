@@ -1551,6 +1551,27 @@ impl Session {
         }
     }
 
+    /// The declaration of `alias` at `url`: the one the server was started from with only its
+    /// address changed, as a recorded move writes it, so the scopes it signs in for are kept
+    /// (SERVERS-11, SERVERS-30). Where no declaration of that digest is to be read, the bare one.
+    fn declared_at(&self, alias: &str, from: &Digest, url: &str) -> Result<Declaration, Problem> {
+        let current = self
+            .0
+            .directory
+            .as_deref()
+            .and_then(|directory| Declarations::read(directory).ok())
+            .and_then(|declarations| {
+                declarations
+                    .get(alias)
+                    .and_then(|entry| entry.declaration.ok())
+            })
+            .filter(|declaration| declaration.digest() == *from);
+        match current {
+            Some(current) => current.moved_to(url.to_string()),
+            None => Declaration::http(url.to_string()),
+        }
+    }
+
     /// Put where `alias`'s reply pointed to the person, and on a yes move the server there
     /// (SERVERS-11). Whether it moved, so the request may be made again to where it now is.
     ///
@@ -1577,8 +1598,13 @@ impl Session {
             reporter.notice(t!(mcp_move_declined, alias = alias));
             return false;
         }
-        let (declared, startup, bound) = match &*held(&server.connection) {
-            Connection::Http(http) => (http.url().to_string(), http.startup(), http.bound()),
+        let (declared, startup, bound, signed_in) = match &*held(&server.connection) {
+            Connection::Http(http) => (
+                http.url().to_string(),
+                http.startup(),
+                http.bound(),
+                http.is_signed_in(),
+            ),
             Connection::Stdio(_) => return false,
         };
         let from = *held(&server.declaration);
@@ -1610,7 +1636,7 @@ impl Session {
         else {
             return false;
         };
-        let declaration = match Declaration::http(url.clone()) {
+        let declaration = match self.declared_at(alias, &from, &url) {
             Ok(declaration) => declaration,
             Err(problem) => {
                 reporter.notice(t!(
@@ -1635,11 +1661,24 @@ impl Session {
         let mut moved = HttpServer::new(alias, url.as_str())
             .with_headers(server.headers.clone())
             .starting_within(startup);
+        // A server the person signed in to is sent the access token of a sign-in made for the
+        // declaration it moved to. None is stored for it until the person signs in there, so the
+        // handshake ends as needing a sign-in, which is told in the sentence that names the command
+        // (SERVERS-30).
+        if signed_in {
+            moved = moved.signed_in_with(Box::new(crate::mcp_oauth::StoredSignIn::open(
+                alias,
+                &declaration.digest().to_string(),
+            )));
+        }
         if let Err(error) = moved.initialize(policy, egress, "bravebot", env!("CARGO_PKG_VERSION"))
         {
-            match policy.take_server_hop() {
-                Some(_) => reporter.notice(t!(mcp_move_again, alias = alias)),
-                None => reporter.notice(t!(
+            match (policy.take_server_hop(), &error) {
+                (Some(_), _) => reporter.notice(t!(mcp_move_again, alias = alias)),
+                (None, McpError::SignInNeeded) => {
+                    reporter.notice(crate::mcp_oauth::the_sign_in_is_needed(alias))
+                }
+                (None, _) => reporter.notice(t!(
                     mcp_move_no_handshake,
                     alias = alias,
                     reason = error.to_string()
