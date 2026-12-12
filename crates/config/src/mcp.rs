@@ -38,7 +38,7 @@
 //! ```
 
 use bravebot_sandbox::hosts::HostRule;
-use bravebot_sandbox::rules::names_a_network_path;
+use bravebot_sandbox::rules::is_network_path;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -752,10 +752,7 @@ impl Declaration {
         };
         let mut kept: Vec<String> = Vec::with_capacity(reads.len());
         for file in reads {
-            if file.contains('\0')
-                || !Path::new(&file).is_absolute()
-                || names_a_network_path(Path::new(&file))
-            {
+            if file.contains('\0') || !Path::new(&file).is_absolute() || is_network_path(&file) {
                 return Err(Problem::Reads);
             }
             if !kept.contains(&file) {
@@ -2284,7 +2281,7 @@ fn names(variables: Vec<String>) -> Result<Vec<String>, Problem> {
 /// connect to the host it names and offer the person's credentials, before anyone has been asked
 /// about the server. It is judged from the text, so it is refused on every host (SERVERS-10).
 fn absolute(directory: &str) -> Result<(), Problem> {
-    match Path::new(directory).is_absolute() && !names_a_network_path(Path::new(directory)) {
+    match Path::new(directory).is_absolute() && !is_network_path(directory) {
         true => Ok(()),
         false => Err(Problem::Directory),
     }

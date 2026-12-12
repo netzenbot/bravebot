@@ -360,7 +360,7 @@ impl Acp {
         let named = params.get("cwd").and_then(Value::as_str);
         // On Windows a share is an absolute path, and asking the file system about one connects
         // to its host, so it is refused from its text before anything is asked.
-        if named.is_some_and(crate::attached::names_a_network_path) {
+        if named.is_some_and(bravebot_filetype::network_path::is_network_path) {
             return Err((
                 INVALID_PARAMS,
                 "`cwd` must not be a network path".to_string(),
@@ -998,7 +998,7 @@ fn path_of(uri: &str) -> Option<String> {
     String::from_utf8(bytes)
         .ok()
         .filter(|path| !path.contains('\0'))
-        .filter(|path| !crate::attached::names_a_network_path(path))
+        .filter(|path| !bravebot_filetype::network_path::is_network_path(path))
 }
 
 // ---------------------------------------------------------------- events

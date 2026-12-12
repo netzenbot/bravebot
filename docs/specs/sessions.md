@@ -1773,7 +1773,7 @@ second copy a no-op without a field in the record that every earlier build would
 `verified-by: bravebot_session::import::the_programs_own_bookkeeping_is_not_a_prompt`
 `verified-by: bravebot_session::import::a_session_without_a_workspace_or_from_another_one_is_skipped`
 `verified-by: bravebot_session::import::a_session_recorded_in_a_network_path_is_skipped_without_resolving_it`
-`verified-by: bravebot_session::import::a_recorded_directory_is_a_network_path_when_it_starts_with_two_separators`
+`verified-by: bravebot_filetype::network_path::a_name_starting_with_two_separators_is_a_network_path`
 `verified-by: bravebot_session::import::a_session_nobody_spoke_in_is_skipped`
 `verified-by: bravebot_session::import::nothing_that_draws_or_reorders_survives`
 `verified-by: bravebot_session::import::a_line_that_is_not_text_does_not_end_the_reading`
