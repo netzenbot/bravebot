@@ -611,3 +611,33 @@ fn a_message_to_a_task_whose_delegate_has_ended_is_refused_and_nothing_is_held()
         "the trail holds the words"
     );
 }
+
+/// DELEGATE-42. A delegate of a team whose definition's `tools:` line does not name
+/// `message_session` is refused it, and one whose line names it, or that has no line, may call it.
+/// A delegate that is no team's task is refused it either way.
+///
+/// Rejects: a `team_may_call` that lets a team delegate call `message_session` whatever its
+/// definition's `tools:` line says.
+#[test]
+fn a_team_delegate_is_held_to_its_tools_line_for_message_session() {
+    let held = CapabilitySet::from_iter([Capability::FileRead]);
+    let reader_only = ["read_file".to_string()];
+    let with_message = ["read_file".to_string(), "message_session".to_string()];
+    let may = |confined: Option<&[String]>, team: bool| {
+        team_may_call("message_session", &held, confined, false, false, team)
+    };
+
+    assert!(
+        !may(Some(&reader_only), true),
+        "a team delegate was let call a tool its definition does not name"
+    );
+    assert!(
+        may(Some(&with_message), true),
+        "a team delegate was refused a tool its definition names"
+    );
+    assert!(may(None, true), "a team delegate with no line was refused");
+    assert!(
+        !may(None, false) && !may(Some(&with_message), false),
+        "a delegate that is no team's task was let call message_session"
+    );
+}

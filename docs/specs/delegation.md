@@ -2161,6 +2161,7 @@ declared in a context that had met nothing untrusted ([DELEGATE-37](#DELEGATE-37
 `verified-by: bravebot_core::policy::a_team_message_goes_only_to_a_declared_task_from_a_clean_swarm_context`
 `verified-by: bravebot_agent::tools::tests::team_board::a_task_of_a_team_sends_text_to_a_declared_task_and_the_trail_names_both_delegates`
 `verified-by: bravebot_agent::tools::tests::team_board::a_message_to_an_undeclared_task_from_an_untrusted_context_or_from_outside_a_team_is_refused`
+`verified-by: bravebot_agent::tools::tests::team_board::a_team_delegate_is_held_to_its_tools_line_for_message_session`
 `verified-by: bravebot_agent::team_board::a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
 
 <a id="DELEGATE-43"></a>
