@@ -2740,9 +2740,9 @@ pub fn team_may_call(
 
 /// Add `team_board` to a planner's list, where `swarm` is on (DELEGATE-36, TEAMBOARD-4).
 ///
-/// Built here rather than in the table because with `swarm` off the list is the bytes it is today,
-/// and a description naming a tool that is not on the list sends the planner to a name that is not
-/// there. A delegate is built from the table and the name is in
+/// Built here rather than in the table because with `swarm` off the planner's list holds no
+/// `team_board` entry, and a description naming a tool that is not on the list sends the planner to
+/// a name that is not there. A delegate is built from the table and the name is in
 /// [`NEVER_DELEGATED`](bravebot_core::delegate::NEVER_DELEGATED), so it is never offered it.
 ///
 /// `kinds` is what `kind` accepts, the names of the delegate kinds this turn may start.

@@ -239,8 +239,9 @@ fn planner_table(
     if task.courier.is_some() {
         tools::offer_message_session(&mut offered);
     }
-    // Only with `swarm` on and a kind to start, so with it off the list is the bytes it was
-    // (DELEGATE-36, TEAMBOARD-4). From the person's settings and the definitions, never content.
+    // Only with `swarm` on and a kind to start. With it off the list holds no `team_board`, so a
+    // planner that cannot use it is not offered it (DELEGATE-36, TEAMBOARD-4). From the person's
+    // settings and the definitions, never content.
     if swarm && !reached.is_empty() {
         let kinds: Vec<String> = reached.names().into_iter().map(str::to_string).collect();
         tools::offer_team_board(&mut offered, &kinds);

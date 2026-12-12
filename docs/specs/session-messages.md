@@ -368,8 +368,13 @@ send text to a task on its own team's board and to nothing else
 ([DELEGATE-42](delegation.md#DELEGATE-42)). It is refused where its context has met untrusted
 content ([DELEGATE-43](delegation.md#DELEGATE-43)), and a person is not asked for each message
 ([DELEGATE-48](delegation.md#DELEGATE-48)), which departs from [MSG-3](#MSG-3). With `swarm` off,
-and for every delegate not started from a board, the refusal above holds unchanged. The first four
-tests below pin that refusal, and the last two pin the exception.
+and for every delegate not started from a board, the refusal above holds unchanged.
+`a_call_to_message_session_nobody_was_offered_is_answered_as_an_unknown_name`,
+`a_delegate_is_sent_message_session_and_its_call_is_refused_at_dispatch` and
+`a_message_from_a_delegate_is_refused_where_swarm_is_off` pin that refusal.
+`a_message_to_an_undeclared_task_from_an_untrusted_context_or_from_outside_a_team_is_refused` pins
+the limits of the exception, and `a_message_reaches_the_receivers_next_request_in_the_drivers_frame_under_its_label`
+pins the message it allows.
 
 **Why.** A delegate's task came from a planner, so a prompt about a message it wants to send asks a
 person to arbitrate something they never set up. What a delegate has to say goes in its report, and its
