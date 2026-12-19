@@ -1672,6 +1672,7 @@ impl Jobs {
                     job.running.codes(),
                     job.running.signals(),
                     &job.running.closed(),
+                    &[],
                     job.confinement.as_deref(),
                 )
             } else {
@@ -1770,6 +1771,7 @@ impl Jobs {
                         job.running.codes(),
                         job.running.signals(),
                         &job.running.closed(),
+                        &[],
                         job.confinement.as_deref(),
                     ),
                 }
@@ -1899,22 +1901,30 @@ fn how_it_ended(
     codes: &[Option<i32>],
     signals: &[Option<i32>],
     closed: &[bool],
+    handled: &[bool],
     confinement: Option<&str>,
 ) -> crate::report::Outcome {
-    let failed = failed_steps(codes, signals, closed);
+    let failed = failed_steps(codes, signals, closed, handled);
+    let closed_steps: Vec<usize> = closed
+        .iter()
+        .enumerate()
+        .filter(|(_, closed)| **closed)
+        .map(|(at, _)| at + 1)
+        .collect();
+    let handled_steps = handled_steps(codes, signals, closed, handled);
     if !failed.is_empty() {
         crate::report::Outcome::Failed {
             detail: failed,
             confinement: confinement.map(str::to_string),
         }
-    } else if closed.iter().any(|closed| *closed) {
+    } else if !handled_steps.is_empty() {
+        crate::report::Outcome::Handled {
+            handled: handled_steps,
+            closed: closed_steps,
+        }
+    } else if !closed_steps.is_empty() {
         crate::report::Outcome::Closed {
-            steps: closed
-                .iter()
-                .enumerate()
-                .filter(|(_, closed)| **closed)
-                .map(|(at, _)| at + 1)
-                .collect(),
+            steps: closed_steps,
         }
     } else {
         crate::report::Outcome::Succeeded
@@ -1923,7 +1933,8 @@ fn how_it_ended(
 
 /// The steps that did not exit zero, each numbered from 1 by its place among the steps that ran,
 /// joined by commas. A step ended by `SIGPIPE` after a later step of its pipeline exited zero is
-/// not one of them (RUN-13): `closed` marks it.
+/// not one of them (RUN-13): `closed` marks it. Nor is a step the line went on past with `||` to a
+/// part that ended well: `handled` marks it, and [`handled_steps`] names it.
 ///
 /// A step that exited says its code. A step a signal ended says the signal's number and, where the
 /// system names it, the name, so a planner can tell a program the kernel killed for memory
@@ -1932,12 +1943,44 @@ fn how_it_ended(
 /// code, since a signal that was not read is not one to name.
 ///
 /// Read off the exit codes, the signals and the pipeline layout alone, so no byte of what the steps
-/// printed reaches it. Empty where every step exited zero or was closed by a later step.
-fn failed_steps(codes: &[Option<i32>], signals: &[Option<i32>], closed: &[bool]) -> String {
+/// printed reaches it. Empty where every step exited zero, was closed by a later step or was
+/// handled.
+fn failed_steps(
+    codes: &[Option<i32>],
+    signals: &[Option<i32>],
+    closed: &[bool],
+    handled: &[bool],
+) -> String {
+    steps_told(codes, signals, |at| {
+        !closed.get(at).copied().unwrap_or(false) && !handled.get(at).copied().unwrap_or(false)
+    })
+}
+
+/// The steps that did not exit zero and that the line went on past with `||` to a part that ended
+/// well, told the way [`failed_steps`] tells a failure. Empty where there are none. A step that was
+/// also closed is not one of them.
+fn handled_steps(
+    codes: &[Option<i32>],
+    signals: &[Option<i32>],
+    closed: &[bool],
+    handled: &[bool],
+) -> String {
+    steps_told(codes, signals, |at| {
+        !closed.get(at).copied().unwrap_or(false) && handled.get(at).copied().unwrap_or(false)
+    })
+}
+
+/// The steps for which `wanted` holds among those that did not exit zero, told by place and how
+/// they ended, joined by commas.
+fn steps_told(
+    codes: &[Option<i32>],
+    signals: &[Option<i32>],
+    wanted: impl Fn(usize) -> bool,
+) -> String {
     codes
         .iter()
         .enumerate()
-        .filter(|(at, code)| **code != Some(0) && !closed.get(*at).copied().unwrap_or(false))
+        .filter(|(at, code)| **code != Some(0) && wanted(*at))
         .map(
             |(at, code)| match (code, signals.get(at).copied().flatten()) {
                 (Some(code), _) => format!("step {} exited {code}", at + 1),
@@ -14346,7 +14389,9 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
 
             // A line with a sandbox that did not exit zero earns one request for a line with none.
             // Read off the exit codes and whether the deadline stopped it, not off what it printed.
-            if confinement.is_some() && ran.stopped.is_none() && !ran.stages_ended_well() {
+            // A failure the line went on past with `||` to a part that ended well is not one
+            // (RUN-13).
+            if confinement.is_some() && ran.stopped.is_none() && !ran.stages_left_no_failure() {
                 tools.confined_failures.note();
             }
 
@@ -14394,6 +14439,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                     &ran.codes,
                     &ran.signals,
                     &ran.closed,
+                    &ran.handled,
                     confinement.as_deref(),
                 )
             };
@@ -14434,7 +14480,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             produced.read_asked = read_asked;
             produced.ran_a_program = true;
             produced.changed_a_file = changed_a_file;
-            produced.command_failed = !ran.succeeded();
+            produced.command_failed = !ran.ended_without_failure();
             // What the line created, from its own words and only where it ran and exited cleanly
             // (PANEL-18). The line is the one the planner wrote, which the gate above released.
             if ran.succeeded() && tools.keeping_links {
@@ -15374,6 +15420,7 @@ fn job_output<S: Sink, R: Reporter>(
             job.running.codes(),
             job.running.signals(),
             &job.running.closed(),
+            &[],
             job.confinement.as_deref(),
         )
     } else if kill {

@@ -613,8 +613,12 @@ printed nothing.
 **Every result says how the run ended**, in front of what the program printed: that every step
 exited zero, which step did not and with what code, or that the line reached
 [its deadline](#a-line-has-a-deadline) and either went on in the background or was stopped. This
-holds for lines joined with `;` or `||`
-too: a later step that succeeds does not hide an earlier failure. A step that `SIGPIPE` ended because
+holds for lines joined with `;`, `&&` or `||` too: a later step that succeeds does not hide an earlier
+failure. The one exception is a step the line handled on purpose: where a step's pipeline is followed
+by `||` and the part after it ran and exited zero, as in `printenv NAME || true`, the result says the
+run exited 0 and that the step exited with its code and the line went on after `||`, and the
+sandbox sentence is left out. `false || false`, `false ; true` and `false && true` are still failures.
+A step that `SIGPIPE` ended because
 a later step of the same pipeline closed its input and exited zero, as `producer | head` does, is
 not a failure: the result says the run exited 0 and that the step stopped because the next step
 closed its input. Any other signal, and `SIGPIPE` with no later step that exited zero, is still

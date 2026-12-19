@@ -48,6 +48,7 @@
  - Fixed `bravebot attach`, `bravebot reply` and message delivery waiting without end for a session that does not answer, and a client that sends slowly holding a session's socket open.
  - Fixed a hook stopped at its time limit or by a cancel leaving the programs it started running on Windows. ([#3540](https://github.com/brave/bravebot/issues/3540))
  - Fixed a session opened on a slow model service compacting against the default window, by keeping the window the listing last reported.
+ - Fixed a `run` line whose failed step a later `||` handled being reported as a failure: it is now reported as exited 0 and names the handled step, instead of saying "It failed". ([#5396](https://github.com/brave/bravebot/issues/5396))
 
 ## [0.25.0](https://github.com/brave/bravebot/releases/tag/v0.25.0)
 

@@ -2311,8 +2311,10 @@ two never say different things. The description
 reads that fact as each turn starts and this sentence reads it when the result is composed. The
 sentence is the same words for exit 1 and exit 2.
 A result whose steps all
-exited zero carries no such sentence, and neither does one whose only step that did not exit zero is
-one [RUN-13](tools/run.md#RUN-13) counts as closed: a step ended by `SIGPIPE` behind a step that exited 0. The sentence is composed from the same two decisions the
+exited zero carries no such sentence, and neither does one whose only steps that did not exit zero
+are ones [RUN-13](tools/run.md#RUN-13) counts as closed (a step ended by `SIGPIPE` behind a step that
+exited 0) or as handled (a step whose pipeline is followed by `||` and a later part that ran and
+ended well). The sentence is composed from the same two decisions the
 policy is ([SANDBOX-18](#SANDBOX-18)), so the two cannot name different lists.
 
 A line refused before its program started, because the program could not be confined or could not
@@ -2460,7 +2462,8 @@ to ask for it on a line that only connects to one, and each such line is put to 
 exit status the result already reports ([RUN-13](tools/run.md#RUN-13)). Nothing a program printed
 reaches the sentence, and it names no path a program chose, so the same sentence follows a refusal,
 a failing test and a typo. It adds no branch on the exit status beyond the one that already
-chooses `It failed` over `It exited 0`. The sentences about `loopback` and about listing processes
+chooses `It failed` over `It exited 0`, which is also the one that leaves the sentence out for a
+handled step. The sentences about `loopback` and about listing processes
 are chosen from the platform, the network, whether a host list holds the stages that have network
 access, the menu names a step asked for and the file a step resolved to, and are the same words for
 every exit status. They name no tool, since a delegate and a turn a person addressed to a definition
@@ -2533,6 +2536,8 @@ read them and are offered fewer tools than the lead ([TOOL-6](tools/tool-surface
 `verified-by: bravebot_agent::turn::the_process_listing_sentence_follows_a_failure_under_a_profile_and_nothing_else`
 `verified-by: bravebot_agent::turn::a_failed_job_that_lists_processes_is_told_what_a_failed_run_of_it_is_told`
 `verified-by: bravebot_agent::confine::tests::the_sentences_about_loopback_and_listing_processes_name_no_tool`
+`verified-by: bravebot_agent::turn::a_handled_step_under_a_sandbox_is_not_told_with_the_confinement_sentence`
+`verified-by: bravebot_agent::turn::a_failure_the_line_did_not_handle_is_still_told_with_the_confinement_sentence`
 `verified-by: bravebot_sandbox::macos::process_listing_programs_fail_under_both_bases_whether_or_not_what_they_seek_runs`
 `verified-by: bravebot_agent::tools::tests::confinement::a_refused_line_names_the_unconfined_route_only_where_the_session_accepts_it`
 
@@ -4594,7 +4599,7 @@ none to add to.
   both cases. Whether it is added is decided by the conditions that chose those
   sentences, not by reading the account.
 - **Accepted after a failure.** The driver accepts the request only while a line has run in the
-  foreground with the sandbox in this turn and exited non-zero (a step [RUN-13](tools/run.md#RUN-13) counts as closed is not a failure here), or a line whose program the platform could not confine
+  foreground with the sandbox in this turn and exited non-zero (a step [RUN-13](tools/run.md#RUN-13) counts as closed or as handled is not a failure here), or a line whose program the platform could not confine
   ([SANDBOX-17](#SANDBOX-17)) was refused, in the foreground or the background, and each such
   failure earns one request: accepting one spends it, so a request the person declines, or a plan
   the policy then refuses, leaves it. Where that refusal is a closed `run.network` the platform
@@ -4651,6 +4656,7 @@ refuse the path.
 `verified-by: bravebot_agent::tools::tests::confinement::a_request_for_no_sandbox_the_person_did_not_accept_leaves_the_earned_one`
 `verified-by: bravebot_agent::tools::tests::confinement::a_redirection_out_of_the_workspace_is_accepted_with_no_failure_counted`
 `verified-by: bravebot_agent::turn::a_line_stopped_at_its_deadline_earns_no_request_for_no_sandbox`
+`verified-by: bravebot_agent::turn::a_handled_failure_earns_no_request_for_no_sandbox_and_an_unhandled_one_does`
 `verified-by: bravebot_agent::turn::a_request_for_no_sandbox_after_a_failed_background_line_is_told_a_foreground_line_must_fail`
 `verified-by: bravebot_agent::turn::a_failed_signing_job_names_the_unconfined_line_only_where_it_is_accepted`
 `verified-by: bravebot_agent::confine::tests::a_failed_background_line_naming_unconfined_is_told_to_fail_in_the_foreground_first`

@@ -737,6 +737,13 @@ pub enum Outcome {
     /// of the same pipeline had closed its input and exited zero, as `producer | head` does
     /// (RUN-13). Reported as a success with the places of those stages, numbered from 1.
     Closed { steps: Vec<usize> },
+    /// Every stage exited zero, was closed by a later stage, or failed and was followed by a part
+    /// of the line that ran after `||` and ended well, as `printenv NAME || true` does (RUN-13).
+    ///
+    /// `handled` names those failed stages as the driver names a failure, for example
+    /// `step 1 exited 1`, and is never empty. `closed` is the places of the stages `SIGPIPE` ended
+    /// as in [`Outcome::Closed`], and is empty where there are none. Reported as a success.
+    Handled { handled: String, closed: Vec<usize> },
     /// A stage exited non-zero or was killed, named as the driver names them.
     Failed {
         detail: String,
@@ -818,6 +825,15 @@ fn stopped_steps(steps: &[usize]) -> String {
     }
 }
 
+/// `text` with its first letter in capitals, for a clause that starts a sentence.
+fn capitalised(text: &str) -> String {
+    let mut letters = text.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
 impl Outcome {
     /// How the caller is told it ended.
     ///
@@ -832,6 +848,20 @@ impl Outcome {
                 "It exited 0. {} because the next step closed its input.",
                 stopped_steps(steps)
             ),
+            Self::Handled { handled, closed } => {
+                let mut said = "It exited 0.".to_string();
+                if !closed.is_empty() {
+                    said.push_str(&format!(
+                        " {} because the next step closed its input.",
+                        stopped_steps(closed)
+                    ));
+                }
+                said.push_str(&format!(
+                    " {} and the line went on after ||.",
+                    capitalised(handled)
+                ));
+                said
+            }
             Self::Failed {
                 detail,
                 confinement: None,
@@ -927,7 +957,7 @@ impl Outcome {
                 seconds(*ran_for),
                 seconds(*waited)
             ),
-            Self::Succeeded | Self::Closed { .. } => "succeeded".to_string(),
+            Self::Succeeded | Self::Closed { .. } | Self::Handled { .. } => "succeeded".to_string(),
             Self::Failed { detail, .. } => detail.clone(),
         }
     }

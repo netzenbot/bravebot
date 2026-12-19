@@ -418,20 +418,26 @@ fn each_failed_step_is_named_by_its_place_and_how_it_ended() {
         failed_steps(
             &[Some(2), Some(0), None],
             &[None, None, Some(9)],
+            &[false, false, false],
             &[false, false, false]
         ),
         "step 1 exited 2, step 3 was ended by signal 9 (SIGKILL)"
     );
     assert_eq!(
-        failed_steps(&[Some(0), Some(0)], &[None, None], &[false, false]),
+        failed_steps(
+            &[Some(0), Some(0)],
+            &[None, None],
+            &[false, false],
+            &[false, false]
+        ),
         ""
     );
     assert_eq!(
-        failed_steps(&[None], &[None], &[false]),
+        failed_steps(&[None], &[None], &[false], &[false]),
         "step 1 ended without an exit code"
     );
     assert_eq!(
-        failed_steps(&[None], &[], &[false]),
+        failed_steps(&[None], &[], &[false], &[false]),
         "step 1 ended without an exit code"
     );
 }
@@ -441,11 +447,11 @@ fn each_failed_step_is_named_by_its_place_and_how_it_ended() {
 #[test]
 fn a_signal_with_no_name_is_told_by_its_number_alone() {
     assert_eq!(
-        failed_steps(&[None], &[Some(9999)], &[false]),
+        failed_steps(&[None], &[Some(9999)], &[false], &[false]),
         "step 1 was ended by signal 9999"
     );
     assert_eq!(
-        failed_steps(&[Some(3)], &[Some(9)], &[false]),
+        failed_steps(&[Some(3)], &[Some(9)], &[false], &[false]),
         "step 1 exited 3"
     );
 }
@@ -457,20 +463,90 @@ fn a_signal_with_no_name_is_told_by_its_number_alone() {
 #[test]
 fn a_step_closed_by_the_next_is_not_a_failure_and_another_kill_beside_it_is() {
     let closed = [true, false, false];
+    let none = [false, false, false];
     assert_eq!(
-        failed_steps(&[None, Some(0), Some(0)], &[Some(13), None, None], &closed),
+        failed_steps(
+            &[None, Some(0), Some(0)],
+            &[Some(13), None, None],
+            &closed,
+            &none
+        ),
         ""
     );
     assert_eq!(
-        failed_steps(&[None, None, Some(0)], &[Some(13), Some(9), None], &closed),
+        failed_steps(
+            &[None, None, Some(0)],
+            &[Some(13), Some(9), None],
+            &closed,
+            &none
+        ),
         "step 2 was ended by signal 9 (SIGKILL)"
     );
     assert!(matches!(
-        how_it_ended(&[None, Some(0)], &[Some(13), None], &[true, false], None),
+        how_it_ended(
+            &[None, Some(0)],
+            &[Some(13), None],
+            &[true, false],
+            &[false, false],
+            None
+        ),
         crate::report::Outcome::Closed { steps } if steps == [1]
     ));
     assert!(matches!(
-        how_it_ended(&[None, None], &[Some(9), Some(9)], &[false, false], None),
+        how_it_ended(
+            &[None, None],
+            &[Some(9), Some(9)],
+            &[false, false],
+            &[false, false],
+            None
+        ),
         crate::report::Outcome::Failed { .. }
+    ));
+}
+
+/// RUN-13: a step the line went on past with `||` to a part that ended well is told as handled,
+/// with its code, and the line is told as exited 0. A handled step does not hide a step that
+/// failed and was not handled, which is named as a failure with the handled one left out of it.
+/// A step both closed and marked handled is told once, as closed. The faults rejected are
+/// `handled` ignored, so the step is a failure; `handled` hiding every step, so another failure
+/// is lost; and a handled step counted as a closed one, so it is told without its code.
+#[test]
+fn a_step_the_line_handled_is_told_as_handled_and_does_not_hide_another_failure() {
+    let codes = [Some(1), Some(0)];
+    let signals = [None, None];
+    assert_eq!(
+        failed_steps(&codes, &signals, &[false, false], &[true, false]),
+        ""
+    );
+    assert_eq!(
+        handled_steps(&codes, &signals, &[false, false], &[true, false]),
+        "step 1 exited 1"
+    );
+    assert!(matches!(
+        how_it_ended(&codes, &signals, &[false, false], &[true, false], None),
+        crate::report::Outcome::Handled { handled, closed }
+            if handled == "step 1 exited 1" && closed.is_empty()
+    ));
+
+    let codes = [Some(1), Some(0), Some(1)];
+    let signals = [None, None, None];
+    let unclosed = [false, false, false];
+    let handled = [true, false, false];
+    assert_eq!(
+        failed_steps(&codes, &signals, &unclosed, &handled),
+        "step 3 exited 1"
+    );
+    assert!(matches!(
+        how_it_ended(&codes, &signals, &unclosed, &handled, Some("sandbox")),
+        crate::report::Outcome::Failed { detail, .. } if detail == "step 3 exited 1"
+    ));
+
+    let closed = [true, false, false];
+    let codes = [None, Some(0), Some(1)];
+    let signals = [Some(13), None, None];
+    assert!(matches!(
+        how_it_ended(&codes, &signals, &closed, &[false, false, true], None),
+        crate::report::Outcome::Handled { handled, closed }
+            if handled == "step 3 exited 1" && closed == [1]
     ));
 }

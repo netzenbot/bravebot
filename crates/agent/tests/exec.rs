@@ -2230,6 +2230,47 @@ fn a_line_that_branched_past_a_failure_still_ended_well() {
     assert!(!ran.succeeded(), "a step in it still failed");
 }
 
+/// RUN-13: which steps of a line were failures the line went on past with `||`. Only a failing
+/// left side whose right side ran and ended well is marked, and only the part of the left side
+/// that made it fail. The faults rejected are every non-zero step marked (so `false || false` and
+/// `false ; echo` read as handled), a right side that did not end well accepted, and the whole
+/// left side marked where only its last part failed (so `false ; false || true` hides step 1).
+#[test]
+fn a_step_is_handled_only_where_a_later_part_after_or_ended_well() {
+    let scratch = Scratch::new("line-handled");
+    let handled = |text: &str| line(text, &scratch.path).handled;
+
+    assert_eq!(handled("false || echo x"), [true, false]);
+    assert_eq!(handled("false || false"), [false, false]);
+    assert_eq!(handled("true || false"), [false]);
+    assert_eq!(handled("false ; echo x"), [false, false]);
+    assert_eq!(handled("false && echo x"), [false]);
+    assert_eq!(handled("(false) || true"), [true, false]);
+    assert_eq!(handled("false || (true)"), [true, false]);
+    assert_eq!(handled("false ; false || true"), [false, true, false]);
+    assert_eq!(handled("false || true ; false"), [true, false, false]);
+    assert_eq!(handled("false || false || true"), [true, true, false]);
+    assert_eq!(handled("echo a | false || true"), [false, true, false]);
+}
+
+/// RUN-13: the line's verdict for the planner reads a handled step as no failure, and still reads
+/// an unhandled one as a failure, while `succeeded` stays strict. The fault rejected is the
+/// verdict forgiving every step once any step is handled.
+#[test]
+fn a_handled_step_is_no_failure_and_an_unhandled_one_beside_it_is() {
+    let scratch = Scratch::new("line-handled-verdict");
+    let recovered = line("false || echo x", &scratch.path);
+    assert!(recovered.ended_without_failure());
+    assert!(recovered.stages_left_no_failure());
+    assert!(
+        !recovered.succeeded(),
+        "the strict verdict still reads step 1"
+    );
+    let beside = line("false || true ; false", &scratch.path);
+    assert!(!beside.ended_without_failure());
+    assert!(!line("false ; echo x", &scratch.path).ended_without_failure());
+}
+
 /// An environment written in front of one step reaches that step and no other, because there is
 /// no shell between them to hold it.
 #[test]

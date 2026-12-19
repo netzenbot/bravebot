@@ -1084,12 +1084,30 @@ exited 0: the next step closed its input, as `producer | head` does, and a shell
 last step. The sentence says the run exited 0 and that the step stopped because the next step closed
 its input, the run counts as having succeeded wherever the exit codes decide that, and no
 confinement sentence follows. A step ended by `SIGPIPE` with no later step that exited 0, and a step
-ended by any other signal, is still a failed stage. Each pipeline of a line joined with `;`, `&&` or
-`||` is judged on its own steps. The decision is read from the exit codes and signals and the
-steps' places, never from what a step printed.
+ended by any other signal, is still a failed stage.
 
-On a turn that confines the programs `run` starts, a result with a step that did not exit zero
-adds the sentence [SANDBOX-19](../sandboxing.md#SANDBOX-19) describes, after this one.
+A step that did not exit 0 is also not a failed stage when the line handled it on purpose: its
+pipeline is followed by `||`, and the part of the line after the `||` ran and ended well, as in
+`printenv NAME || true`. The sentence says the run exited 0 and names the step and its code and that
+the line went on after `||`: `It exited 0. Step 1 exited 1 and the line went on after ||.` Where a
+step was also closed as above, the one sentence says both. A step is handled by the part after the
+`||` only if that part ran, which it does only where the part before it did not end well, and ended
+well. `false || false` leaves both steps failed, `true || false` has no step to handle, and
+`false ; false || true` handles step 2 and leaves step 1 failed. Only the stages whose failure made
+the part before the `||` end badly are handled, so `false || true ; false` still fails step 3.
+`;` and `&&` handle nothing: in `false ; echo done` step 1 is a failed stage, and in
+`false && echo done` the second part does not run. A result that holds a handled step and also a
+failed one is told as failed, naming only the failed steps. Every other pipeline of a line joined
+with `;`, `&&` or `||` is judged on its own steps. A handled step counts as no failure where the
+line's ending is read for the person's next request for no sandbox
+([SANDBOX-29](../sandboxing.md#SANDBOX-29)) and for whether the turn's last command failed, and it
+still leaves the line short of a run that succeeded where the integrity of what the run wrote is
+decided. The decision is read from the exit codes and signals and the steps' places in the line,
+never from what a step printed.
+
+On a turn that confines the programs `run` starts, a result with a step that did not exit zero and
+was not closed or handled adds the sentence [SANDBOX-19](../sandboxing.md#SANDBOX-19) describes,
+after this one.
 
 **Why.** A program's own bytes do not say whether it did what it was asked. A test run prints much
 the same lines whether it passed or failed, a command that fails silently prints nothing at all,
@@ -1108,6 +1126,14 @@ where it also cannot tell success from failure.
 `verified-by: bravebot_agent::turn::a_line_whose_failed_stage_is_followed_by_one_that_worked_is_told_which_failed`
 `verified-by: bravebot_agent::turn::a_step_closed_by_head_is_told_as_an_ending_that_exited_zero`
 `verified-by: bravebot_agent::turn::a_step_killed_beside_head_is_still_told_as_a_failure`
+`verified-by: bravebot_agent::turn::a_line_whose_failed_step_was_handled_is_told_as_exited_zero`
+`verified-by: bravebot_agent::turn::a_handled_step_under_a_sandbox_is_not_told_with_the_confinement_sentence`
+`verified-by: bravebot_agent::turn::a_failure_the_line_did_not_handle_is_still_told_with_the_confinement_sentence`
+`verified-by: bravebot_agent::turn::a_handled_failure_earns_no_request_for_no_sandbox_and_an_unhandled_one_does`
+`verified-by: bravebot_agent::turn::a_turns_last_command_is_not_failed_when_the_line_handled_its_failure`
+`verified-by: bravebot_agent::exec::a_step_is_handled_only_where_a_later_part_after_or_ended_well`
+`verified-by: bravebot_agent::exec::a_handled_step_is_no_failure_and_an_unhandled_one_beside_it_is`
+`verified-by: bravebot_agent::tools::tests::failed_run_lines::a_step_the_line_handled_is_told_as_handled_and_does_not_hide_another_failure`
 `verified-by: bravebot_agent::exec::a_stage_ended_by_sigpipe_behind_head_counts_as_closed_and_the_run_succeeded`
 `verified-by: bravebot_agent::exec::only_sigpipe_with_a_later_stage_that_exited_zero_is_forgiven`
 `verified-by: bravebot_agent::exec::a_background_stage_ended_by_sigpipe_behind_head_is_closed`

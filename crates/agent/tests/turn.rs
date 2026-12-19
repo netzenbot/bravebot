@@ -24999,6 +24999,45 @@ fn a_turns_record_says_whether_its_last_command_failed() {
     assert!(!failed(&["ls no-such-directory", "ls ."]));
 }
 
+/// OPEN-1, RUN-13: a last command whose failed step the line went on past with `||` to a part
+/// that ended well is not a failed command, and a line that failed with nothing handling it is,
+/// whatever ran after it. The faults it rejects are the handled line recorded as failed, which
+/// opens a `failed_command` loop for a line the planner was told exited 0, and every line with a
+/// handled step forgiven, which hides `false || false` and `false ; true`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turns_last_command_is_not_failed_when_the_line_handled_its_failure() {
+    let failed = |line: &str| {
+        let scratch = Scratch::new("work-last-handled");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, _received) = serve_sequence(vec![
+            tool_request("run", &serde_json::json!({ "command": line }).to_string()),
+            reply_with("done"),
+        ]);
+        let config = config_for(&endpoint);
+        turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("check the build"),
+            &mut bravebot_agent::Conversation::new(),
+            &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()),
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut RecordingSink::new(),
+            trusting_the_workspace(),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .work
+        .last_command_failed
+    };
+    assert!(!failed("false || true"));
+    assert!(failed("false || false"));
+    assert!(failed("false ; true"));
+    assert!(failed("false || true ; false"));
+}
+
 /// Run one turn that writes a file and answers, under `task`, and give back what the model was sent
 /// and what the person was told.
 fn a_turn_that_writes_under(name: &str, task: Task) -> (Vec<String>, Vec<String>) {
@@ -42730,6 +42769,136 @@ fn a_step_killed_beside_head_is_still_told_as_a_failure() {
     );
 }
 
+/// RUN-13: a step the line went on past with `||` to a part that ended well is told as handled,
+/// and the line as exited 0. Before, the result began `It failed: step 1 exited 1`. The faults it
+/// rejects are the failed step named as the run's failure, and the handled step left out of the
+/// account of how the line ended.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_line_whose_failed_step_was_handled_is_told_as_exited_zero() {
+    let scratch = Scratch::new("run-status-handled");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request("run", r#"{"command":"false || echo recovered"}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("run it"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::reject()),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::from_iter([
+            vouched_in("false", &[], &scratch.path),
+            vouched_in("echo", &["recovered"], &scratch.path),
+        ]),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    let _first = received.recv().expect("first request");
+    let second = received.recv().expect("second request");
+    assert!(
+        second.contains("It exited 0. Step 1 exited 1 and the line went on after ||."),
+        "the planner was not told the failure was handled: {second}"
+    );
+    assert!(!second.contains("It failed"), "{second}");
+}
+
+/// RUN-13, SANDBOX-19: under a sandbox, a line whose only failed step was handled carries no
+/// confinement paragraph and does not say it failed. The shapes are the issue's own, with a stub
+/// that exits 1 as the failing program, so the step is numbered 3. The fault it rejects is the
+/// handled step still read as a failure, which adds the sentence that points at the sandbox.
+#[test]
+#[cfg(unix)]
+fn a_handled_step_under_a_sandbox_is_not_told_with_the_confinement_sentence() {
+    if cannot_confine_here() {
+        return;
+    }
+    let scratch = Scratch::new("run-status-handled-confined");
+    let mode = bravebot_sandbox::SandboxMode::WorkspaceWrite;
+    let failing = a_stub_named(&scratch.path, "failing", "stub-failing", "exit 1");
+
+    let result = result_of_running_line(
+        &scratch.path,
+        &format!("{} || true", failing.display()),
+        mode,
+    );
+    assert!(
+        result.contains("It exited 0. Step 1 exited 1 and the line went on after ||."),
+        "{result}"
+    );
+    assert!(!result.contains("It failed"), "{result}");
+    assert!(!result.contains("Confinement:"), "{result}");
+
+    let result = result_of_running_line(
+        &scratch.path,
+        &format!("yes | head -n 1 ; {} || true", failing.display()),
+        mode,
+    );
+    assert!(
+        result.contains(
+            "It exited 0. Step 1 stopped because the next step closed its input. Step 3 exited 1 and the line went on after ||."
+        ),
+        "{result}"
+    );
+    assert!(!result.contains("It failed"), "{result}");
+    assert!(!result.contains("Confinement:"), "{result}");
+}
+
+/// RUN-13, SANDBOX-19: a handled step does not hide a step that failed and was not handled, and
+/// `;` and `&&` do not handle one. Each of these still begins `It failed`, names only the steps
+/// that were not handled, and carries the confinement paragraph. The faults it rejects are the
+/// whole line forgiven once any step is handled, and `;` or `&&` read as `||`.
+#[test]
+#[cfg(unix)]
+fn a_failure_the_line_did_not_handle_is_still_told_with_the_confinement_sentence() {
+    if cannot_confine_here() {
+        return;
+    }
+    let scratch = Scratch::new("run-status-unhandled-confined");
+    let mode = bravebot_sandbox::SandboxMode::WorkspaceWrite;
+    let failing = a_stub_named(&scratch.path, "failing", "stub-failing", "exit 1");
+    let failing = failing.display();
+
+    let beside = result_of_running_line(
+        &scratch.path,
+        &format!("{failing} || true ; {failing}"),
+        mode,
+    );
+    assert!(beside.contains("It failed: step 3 exited 1"), "{beside}");
+    assert!(!beside.contains("step 1 exited"), "{beside}");
+    assert!(beside.contains("Confinement:"), "{beside}");
+
+    let semicolon = result_of_running_line(&scratch.path, &format!("{failing} ; true"), mode);
+    assert!(
+        semicolon.contains("It failed: step 1 exited 1"),
+        "{semicolon}"
+    );
+    assert!(semicolon.contains("Confinement:"), "{semicolon}");
+
+    let both = result_of_running_line(&scratch.path, &format!("{failing} && true"), mode);
+    assert!(both.contains("It failed: step 1 exited 1"), "{both}");
+    assert!(both.contains("Confinement:"), "{both}");
+
+    let twice = result_of_running_line(&scratch.path, &format!("{failing} || {failing}"), mode);
+    assert!(
+        twice.contains("It failed: step 1 exited 1, step 2 exited 1"),
+        "{twice}"
+    );
+}
+
 /// The exit status is structure rather than content, so it is told even where none of the bytes
 /// can be: a planner holding a reference to output it may not read still has to know whether the
 /// program worked.
@@ -45643,6 +45812,68 @@ fn a_request_for_no_sandbox_before_a_confined_line_failed_is_refused_unasked() {
         said.contains("run the same line with the sandbox first, in the foreground"),
         "the refusal does not say what to do: {said}"
     );
+}
+
+/// SANDBOX-29, RUN-13: a confined line whose only failed step the line went on past with `||` to
+/// a part that ended well earns no request for no sandbox, so a request after it is refused
+/// before anybody is asked and the line does not run. The controls are a line with a failed step
+/// that nothing handled (`false || false`, `false ; true`), each of which earns the request, put
+/// to the person, so its line runs. The faults it rejects are a handled failure that earns the
+/// request, which lets a planner reach the no-sandbox prompt after a line that succeeded, and a
+/// handled step that hides the earning of a failure beside it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_handled_failure_earns_no_request_for_no_sandbox_and_an_unhandled_one_does() {
+    if cannot_confine_here() {
+        return;
+    }
+    let after = |name: &str, line: &str| {
+        let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve());
+        let result = runs(
+            name,
+            vec![
+                serde_json::json!({ "command": line }),
+                serde_json::json!({ "command": writing_the_marker(name, "first"), "unconfined": true }),
+            ],
+            bravebot_sandbox::SandboxMode::WorkspaceWrite,
+            bravebot_agent::PermissionMode::default(),
+            trusting_the_workspace(),
+            no_programs,
+            &mut confirmer,
+        );
+        let wrote = result.first_wrote;
+        clear_the_markers(name);
+        // The second call's result is the last one in the request.
+        let last = result
+            .third
+            .rfind("Result of run")
+            .expect("a second result");
+        (
+            wrote,
+            result.third.get(last..).unwrap_or_default().to_string(),
+        )
+    };
+
+    let (wrote, said) = after("unconfined-after-handled", "false || true");
+    assert!(
+        !wrote,
+        "a handled failure earned the request for no sandbox: {said}"
+    );
+    assert!(
+        said.contains("run the same line with the sandbox first, in the foreground"),
+        "the request was not refused for want of a failed line: {said}"
+    );
+    for (name, line) in [
+        ("unconfined-after-unhandled-or", "false || false"),
+        ("unconfined-after-unhandled-then", "false ; true"),
+        ("unconfined-after-handled-and-not", "false || true ; false"),
+    ] {
+        let (wrote, said) = after(name, line);
+        assert!(
+            wrote,
+            "`{line}` earned no request for no sandbox, so a failure was forgiven: {said}"
+        );
+    }
 }
 
 /// SANDBOX-29: a line stopped at its deadline earns no request for no sandbox, since it was cut

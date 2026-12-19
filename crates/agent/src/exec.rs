@@ -333,6 +333,15 @@ pub struct Ran {
     ///
     /// [RUN-13]: ../../../docs/specs/tools/run.md
     pub closed: Vec<bool>,
+    /// Whether each stage failed and the line went on past it with `||` to a later part that ran and
+    /// ended well, as `printenv NAME || true` does ([RUN-13]).
+    ///
+    /// Decided from the order the line's parts ran in and how each ended, which are the plan's
+    /// layout and the exit codes. A stage that exited 0 or was closed is never marked, and neither
+    /// is one whose `||` was followed by a part that failed too.
+    ///
+    /// [RUN-13]: ../../../docs/specs/tools/run.md
+    pub handled: Vec<bool>,
     /// How long the pipeline had run when the limit ran out and it was killed, or `None` if every
     /// stage exited on its own.
     ///
@@ -379,6 +388,28 @@ impl Ran {
     /// reaches it. Says nothing about the deadline: [`Ran::succeeded`] adds that.
     pub fn stages_ended_well(&self) -> bool {
         all_ended_well(&self.codes, &self.closed)
+    }
+
+    /// Whether every stage exited 0, was closed by the stage after it, or failed and was handled
+    /// by a `||` that went on to a part that ended well (see [`Ran::handled`]).
+    ///
+    /// What the planner is told as a failure is exactly what this says is not: a line that
+    /// recovered from a failure on purpose has no failed step to report. [`Ran::succeeded`] stays
+    /// strict, so what it gates (the integrity an effect completes with) still reads every stage.
+    /// Read off the codes, the signals and the layout of the line, so no byte a stage printed
+    /// reaches it. Says nothing about the deadline.
+    pub fn stages_left_no_failure(&self) -> bool {
+        self.codes.iter().enumerate().all(|(at, code)| {
+            *code == Some(0)
+                || self.closed.get(at).copied().unwrap_or(false)
+                || self.handled.get(at).copied().unwrap_or(false)
+        })
+    }
+
+    /// Whether the line ended without a failure the caller is told of: no deadline stopped it and
+    /// [`Ran::stages_left_no_failure`] holds.
+    pub fn ended_without_failure(&self) -> bool {
+        self.stopped.is_none() && self.stages_left_no_failure()
     }
 }
 
@@ -941,6 +972,14 @@ struct Running<'a> {
     codes: Vec<Option<i32>>,
     signals: Vec<Option<i32>>,
     closed: Vec<bool>,
+    /// Whether each stage was handled (see [`Ran::handled`]), in step order beside `codes`.
+    handled: Vec<bool>,
+    /// The places in `codes` of the stages whose failure made the part that ran last end badly.
+    ///
+    /// Empty where that part ended well. A pipeline sets it to its own failed stages, `||` joins
+    /// the failures of both sides when neither ended well, and `&&` and `;` keep the failures of
+    /// the part they ended on, so `||` can mark exactly the stages its right side made up for.
+    failing: Vec<usize>,
     stopped: Option<Duration>,
     /// The signal that stopped a stage, where the run was ended for that (see [`Ran::stopped_by_signal`]).
     stopped_by_signal: Option<StopSignal>,
@@ -1007,6 +1046,8 @@ impl<'a> Running<'a> {
             codes: Vec::new(),
             signals: Vec::new(),
             closed: Vec::new(),
+            handled: Vec::new(),
+            failing: Vec::new(),
             stopped: None,
             stopped_by_signal: None,
             scratch,
@@ -1031,6 +1072,7 @@ impl<'a> Running<'a> {
             codes: self.codes,
             signals: self.signals,
             closed: self.closed,
+            handled: self.handled,
             stopped: self.stopped,
             stopped_by_signal: self.stopped_by_signal,
             ended_well,
@@ -1166,7 +1208,23 @@ impl<'a> Running<'a> {
                 if !onwards || self.stopped.is_some() {
                     return Ok(ok);
                 }
-                self.run(right)
+                let left_failed = std::mem::take(&mut self.failing);
+                let right_ok = self.run(right)?;
+                if matches!(joiner, Joiner::Or) {
+                    // Only `||` makes up for a failure: it ran its right side because the left
+                    // ended badly. Where the right side ended well, the stages the left failed in
+                    // are handled. Where it did not, the line failed in both.
+                    if right_ok {
+                        for place in left_failed {
+                            self.handled[place] = true;
+                        }
+                    } else {
+                        let mut failing = left_failed;
+                        failing.append(&mut self.failing);
+                        self.failing = failing;
+                    }
+                }
+                Ok(right_ok)
             }
         }
     }
@@ -1404,11 +1462,22 @@ impl<'a> Running<'a> {
         // line part (`a | b ; c | d`).
         let closed = closed_by_the_next(&ends.codes, &ends.signals);
         let well = all_ended_well(&ends.codes, &closed);
+        let first = self.codes.len();
+        let stages = ends.codes.len();
         self.codes.extend(ends.codes);
         self.signals.extend(ends.signals);
         self.closed.extend(closed);
+        self.handled.resize(first + stages, false);
 
-        Ok(self.stopped.is_none() && well)
+        let ok = self.stopped.is_none() && well;
+        self.failing = if ok {
+            Vec::new()
+        } else {
+            (first..first + stages)
+                .filter(|place| self.codes[*place] != Some(0) && !self.closed[*place])
+                .collect()
+        };
+        Ok(ok)
     }
 
     /// Wait for every child, until they are done, the user says stop, the line is handed on by the
