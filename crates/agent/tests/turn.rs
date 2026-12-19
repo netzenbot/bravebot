@@ -42770,9 +42770,8 @@ fn a_step_killed_beside_head_is_still_told_as_a_failure() {
 }
 
 /// RUN-13: a step the line went on past with `||` to a part that ended well is told as handled,
-/// and the line as exited 0. Before, the result began `It failed: step 1 exited 1`. The faults it
-/// rejects are the failed step named as the run's failure, and the handled step left out of the
-/// account of how the line ended.
+/// and the line as exited 0. The faults it rejects are the failed step named as the run's failure,
+/// and the handled step left out of the account of how the line ended.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_line_whose_failed_step_was_handled_is_told_as_exited_zero() {
