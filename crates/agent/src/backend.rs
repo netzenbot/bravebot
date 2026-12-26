@@ -500,7 +500,7 @@ impl BackendError {
                         .not_sent_again();
                 }
                 BedrockError::Reported { kind } => match kind.as_str() {
-                    "validationException" => Category::Refused,
+                    BEDROCK_INVALID_REQUEST => Category::Refused,
                     "throttlingException" => Category::RateLimited,
                     "internalServerException" | "serviceUnavailableException" => {
                         Category::Unavailable
@@ -534,6 +534,13 @@ impl BackendError {
                     Some(kind) => Diagnosis::of(category).with_refusal(kind),
                     None => Diagnosis::of(category),
                 }
+            }
+            // The one refusal AWS reports in the event stream of an accepted reply is an invalid
+            // request, so it is kept as that kind for the same reason (BACKEND-37).
+            Self::Bedrock(BedrockError::Reported { kind })
+                if category == Category::Refused && kind == BEDROCK_INVALID_REQUEST =>
+            {
+                Diagnosis::of(category).with_refusal(RefusalKind::InvalidRequest)
             }
             // Beside the category, which is the class of the failure, for a front end that words
             // it as the account's own sentence (CHATGPT-8). The value was chosen by the step that
@@ -627,6 +634,7 @@ impl BackendError {
             Self::Aichat(ChatError::Reported { failure }) => {
                 refusal_kind(*failure).is_some() && *failure != Failure::ContextFull
             }
+            Self::Bedrock(BedrockError::Reported { kind }) => kind == BEDROCK_INVALID_REQUEST,
             Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.refused_in_the_reply(),
             _ => false,
         }
@@ -665,6 +673,10 @@ impl BackendError {
         }
     }
 }
+
+/// The name AWS gives an invalid request it reports in the event stream of a reply it had already
+/// accepted, the only refusal Bedrock reports that way.
+const BEDROCK_INVALID_REQUEST: &str = "validationException";
 
 /// The refusal a failure the service reported in a reply stands for, where it is one.
 ///
@@ -5720,6 +5732,35 @@ mod tests {
             let error = reported(failure);
             assert_eq!(error.diagnosis().in_reply, None, "{failure}");
             assert!(!error.refused_in_the_reply(), "{failure}");
+        }
+        // An invalid request AWS reported in the event stream of an accepted reply is told by its
+        // kind and asked again, through the wrapper the call driver puts round it as well. The
+        // other names AWS reports are not refusals of that kind.
+        let aws = |kind: &str| {
+            BackendError::from(BedrockError::Reported {
+                kind: kind.to_string(),
+            })
+        };
+        let invalid = aws("validationException");
+        assert_eq!(invalid.diagnosis().category, Category::Refused);
+        assert_eq!(
+            invalid.diagnosis().in_reply,
+            Some(RefusalKind::InvalidRequest)
+        );
+        assert!(invalid.refused_in_the_reply());
+        let counted = aws("validationException").counted(1, None, None);
+        assert_eq!(
+            counted.diagnosis().in_reply,
+            Some(RefusalKind::InvalidRequest)
+        );
+        assert!(counted.refused_in_the_reply());
+        for other in [
+            "throttlingException",
+            "internalServerException",
+            "somethingNewException",
+        ] {
+            assert_eq!(aws(other).diagnosis().in_reply, None, "{other}");
+            assert!(!aws(other).refused_in_the_reply(), "{other}");
         }
         // A refusal that arrived as a status has its status and no kind, and is not asked again here.
         let status = BackendError::from(ChatError::Egress(bravebot_net::EgressError::Status {
