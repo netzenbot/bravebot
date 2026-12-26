@@ -1831,9 +1831,12 @@ pub(super) fn recover_from_failed_request<S: Sink, R: Reporter>(
         // failed in transit is, and not again until a request has been answered: a turn that has
         // done hours of work should not end on the first one, and one the service keeps refusing
         // costs one more request (TURN-19). Decided from the closed failure the client compared the
-        // code with, so nothing the reply wrote reaches it.
+        // code with, so nothing the reply wrote reaches it. The level the refused request went
+        // out at goes again, so a request lowered after a thinking stop (TURN-7) is not sent at
+        // the turn's own level by the next pass, which has already taken the lowered one.
         Err(error) if error.refused_in_the_reply() && !retries.asked_after_a_reply_refused_it => {
             retries.asked_after_a_reply_refused_it = true;
+            retries.effort_for_the_next_request = request.effort;
             return Ok(Recovery::Retry);
         }
         Err(error) if error.is_empty_reply() && !retries.asked_after_an_empty_reply => {
@@ -3579,7 +3582,7 @@ mod tests {
             .expect("a policy");
             let recovered = recover_from_failed_request(
                 Err(error),
-                &ChatRequest::new("m", vec![Message::user("hello")]),
+                &ChatRequest::new("m", vec![Message::user("hello")]).with_effort(Some(Effort::Low)),
                 &config,
                 &mut policy,
                 &mut Conversation::new(),
@@ -3597,6 +3600,9 @@ mod tests {
             again(refused(), &mut retries),
             "the first refusal ended the turn"
         );
+        // The request that was refused went out at the lowered level a thinking stop chose, so the
+        // resend goes out at it too and a second thinking stop is still answered, not fatal.
+        assert_eq!(retries.effort_for_the_next_request, Some(Effort::Low));
         assert!(
             !again(refused(), &mut retries),
             "a second refusal in a row was sent again"
