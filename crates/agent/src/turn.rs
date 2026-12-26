@@ -13553,13 +13553,15 @@ mod tests {
         let outcome = outcome.expect("both refusals were asked again");
         assert_eq!(outcome.reply_for_display(), "done");
         assert_eq!(bodies.len(), 4, "{bodies:#?}");
-        assert!(
-            reporter
-                .narration
-                .iter()
-                .all(|line| !line.contains("not found")),
-            "the person was told of the retry: {:?}",
-            reporter.narration
+        // The person is told nothing of the retries: the narration is that of the same turn with
+        // no refusals in it.
+        let (_, unrefused, _, _, _) = traced(
+            "reported-refusal-baseline",
+            vec![said("", &calls, None), said("done", &[], None)],
+        );
+        assert_eq!(
+            reporter.narration, unrefused.narration,
+            "the person was told of the retry"
         );
 
         // Two in a row, with nothing answered between, end the turn as the refusal it was.
