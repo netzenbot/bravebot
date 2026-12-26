@@ -3526,8 +3526,9 @@ of the model is read apart from the closed list and is not a refusal of the sign
 other kind reports none. A refusal that names the account also reports the status of the reply that
 refused and, at a 429, the wait its `Retry-After` asked for, as any other refusal does, and one reported
 in an event of a stream reports neither. A refusal of the model reports neither. The planner is told the
-category and the request count and no more, as for every failure that is neither a transport failure
-nor an incomplete reply that went quiet past the gap ([TURN-13](turns.md#TURN-13)).
+category and the request count and no more, as for every failure that is neither a transport failure,
+an incomplete reply that went quiet past the gap, nor a refusal reported in the body of a reply, which
+also gives its kind ([TURN-13](turns.md#TURN-13)).
 
 A failure of the category unauthorized is said with the commands to run after its status and its count
 of tries: `bravebot auth status` shows the sign-in or key in use and `bravebot doctor` shows the
@@ -5532,8 +5533,9 @@ finish reason: one that stops before is a reply that did not finish, which is se
 arrives whole and is never assembled from fragments. The text on either side of a call or of a
 reasoning part is on separate paragraphs as [BACKEND-57](#BACKEND-57) says, within one response and
 across the responses of a stream, and parts of text with none between them stay joined. A prompt
-the service blocked, and a reply it stopped for what it would have said, are refusals and are not
-asked for again. A call it wrote badly, a rate limit, an unavailable service, a fault of its own and
+the service blocked, and a reply it stopped for what it would have said, are refusals and the client does not
+ask for them again. The turn sends the request once more, as [TURN-19](turns.md#TURN-19) says of any refusal the
+service reported in a reply. A call it wrote badly, a rate limit, an unavailable service, a fault of its own and
 a timeout are asked for again, a failure written into a stream being named from the closed set
 [BACKEND-57](#BACKEND-57) uses and never by what the service wrote. The retries an entry states and
 the wait a service asks for apply as [BACKEND-54](#BACKEND-54) and [BACKEND-55](#BACKEND-55) say. A
