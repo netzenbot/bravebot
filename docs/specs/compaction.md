@@ -74,9 +74,12 @@ It is asked for text and given nothing to act with.
 <a id="COMPACT-3"></a>
 ### COMPACT-3: three things compaction never touches
 
-The **quarantine**, which holds the only copy of what a surviving reference names; the **reference
+The **quarantine**, which holds the one copy of what a surviving reference names; the **reference
 counter**, since slots are written once and a name handed out twice would collide; and the
 **integrity**, since nothing here has un-read what the conversation read.
+
+A delegate handed a reference shares that copy under a name of its own and holds no second one
+([DELEGATE-79](delegation.md#DELEGATE-79)).
 
 None of these may be relaxed to save room.
 

@@ -31795,6 +31795,33 @@ five
             );
         }
 
+        /// DELEGATE-79. A handed slot is the parent's slot, so where its bytes came from, as the
+        /// parent's run recorded it, is what the delegate's store answers for a prompt put to a
+        /// person there. The parent's name for the slot names nothing in the delegate's store.
+        ///
+        /// Rejects: a receiving store that loses the origin or withholds it for a handed name, and
+        /// one that answers for the parent's name.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_handed_reference_keeps_the_origin_its_parent_recorded() {
+            let mut own = a_store_holding(Label::untrusted_private(), "BODY");
+            own.set_origin(&SlotId::new("ref:0"), "the page the parent fetched");
+
+            let handed = own.hand(&SlotId::new("ref:0")).expect("a filled slot");
+            let mut receiver = crate::slot::SlotStore::new();
+            receiver
+                .receive(SlotId::new("ref:4"), &handed)
+                .expect("received");
+
+            let authority = PathAuthority::mint();
+            let told = [SlotId::new("ref:4"), SlotId::new("ref:0")]
+                .map(|slot| receiver.origin_of(&slot, &authority).map(str::to_string));
+            assert_eq!(
+                told,
+                [Some("the page the parent fetched".to_string()), None]
+            );
+        }
+
         /// DELEGATE-45. A reference id is accepted for a message only through
         /// `accept_reference_for_message` and only where the sender's own store holds text under
         /// it: a slot of another delegate's store, a name nothing was written under, and a private

@@ -719,10 +719,13 @@ compactions and is in the request once. A task still in the kept part is not rep
 kept can make a compaction wait until more has built up. The other messages a delegate starts with,
 such as context files, are summarised like any other.
 
-Compaction never touches three things: the quarantine, which holds the only copy of what a surviving
+Compaction never touches three things: the quarantine, which holds the one copy of what a surviving
 reference names; the reference counter, since a slot name handed out twice would collide; and the
-context's integrity, since nothing here has un-read what the conversation read. The cut never lands
-inside a round, so a call is never separated from its results.
+context's integrity, since nothing here has un-read what the conversation read. A delegate handed a
+reference when it is started, in the
+[`references`](../reference/tools.md#handing-references-to-a-delegate) of `spawn_agent`, shares that
+copy under a name of its own and holds no second one. The cut never lands inside a round, so a call
+is never separated from its results.
 
 ## A session that leaves nothing behind
 

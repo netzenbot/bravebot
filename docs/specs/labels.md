@@ -169,7 +169,7 @@ guards:
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::origin_of
     sites:
-      - crates/core/src/policy.rs: 1
+      - crates/core/src/policy.rs: 2
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::deferred
     sites:

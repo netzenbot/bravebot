@@ -302,10 +302,11 @@ pub fn enhancement(shown: &str) -> Option<String> {
 /// One question, and the exchange it was asked beside.
 ///
 /// Taken off the conversation before anything else happens, on the thread that holds it, because
-/// a [`Conversation`] is deliberately not `Clone`: its quarantine holds the only copy of content
-/// nobody may read, and a second store would be a second place for a reference to resolve
-/// differently. So this is what crosses to a worker thread, and it is the narrower thing to hand
-/// over anyway.
+/// a [`Conversation`] is deliberately not `Clone`: its quarantine holds the one copy of content
+/// nobody may read, and a second store with a copy of its own would be a second place for a
+/// reference to resolve differently. A delegate handed a reference shares that copy under a name
+/// of its own and holds no second one (DELEGATE-79). A question is not handed the conversation,
+/// so this is what crosses to a worker thread, and it is the narrower thing to hand over anyway.
 #[derive(Debug, Clone)]
 pub struct Question {
     /// The exchange as the planner would be sent it, with nothing of the question on the end yet.

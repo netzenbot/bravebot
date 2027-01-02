@@ -1644,6 +1644,81 @@ mod tests {
         );
     }
 
+    /// A handed slot belongs to every store that holds it. The delegate's name resolves to the
+    /// same label and bytes once the store that handed it over is gone, and a handle nothing has
+    /// received yet is received on another thread after that.
+    ///
+    /// Rejects: a receiving store whose reads need the store the slot came from to still hold it,
+    /// and a handle that does not own its share of the slot, which holds nothing once that store
+    /// is dropped.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_handed_slot_is_read_through_the_receiving_store_after_the_source_store_is_dropped() {
+        let mut parent = SlotStore::new();
+        parent
+            .writer_for(sid("ref:3"), Label::untrusted_private())
+            .unwrap()
+            .write("one\ntwo\n")
+            .unwrap();
+        // Trusted and public, so the bytes are compared here with no declassification.
+        for (id, text) in [
+            ("ref:4", "THE-PARENTS-BYTES"),
+            ("ref:5", "HELD-BY-NO-STORE"),
+        ] {
+            parent
+                .writer_for(sid(id), Label::trusted_public())
+                .unwrap()
+                .write(text)
+                .unwrap();
+        }
+
+        let mut child = SlotStore::new();
+        for (theirs, ours) in [("ref:3", "ref:0"), ("ref:4", "ref:1")] {
+            let handed = parent.hand(&sid(theirs)).expect("a filled slot");
+            child.receive(sid(ours), &handed).unwrap();
+        }
+        let not_yet_received = parent.hand(&sid("ref:5")).expect("a filled slot");
+        // The control: both names resolve while the source store exists.
+        assert_eq!(
+            child.label_of(&sid("ref:0")),
+            Some(Label::untrusted_private())
+        );
+        assert!(child.take_for_reading(&sid("ref:1")).is_ok());
+
+        drop(parent);
+
+        assert_eq!(
+            child.label_of(&sid("ref:0")),
+            Some(Label::untrusted_private())
+        );
+        let private = child.take_for_reading(&sid("ref:0")).expect("still held");
+        assert_eq!(private.label(), Label::untrusted_private());
+        assert_eq!(Measured::of(&private), Measured { lines: 2, bytes: 8 });
+        assert_eq!(child.label_of(&sid("ref:1")), Some(Label::trusted_public()));
+        assert_eq!(
+            child
+                .take_for_reading(&sid("ref:1"))
+                .expect("still held")
+                .into_trusted()
+                .expect("trusted and public"),
+            "THE-PARENTS-BYTES"
+        );
+
+        let late = std::thread::spawn(move || -> Result<Labelled<String>, SlotError> {
+            let mut store = SlotStore::new();
+            store.receive(sid("ref:0"), &not_yet_received)?;
+            store.take_for_reading(&sid("ref:0"))
+        })
+        .join()
+        .expect("the thread ran");
+        assert_eq!(
+            late.expect("received and read after the source store was dropped")
+                .into_trusted()
+                .expect("trusted and public"),
+            "HELD-BY-NO-STORE"
+        );
+    }
+
     /// Releasing command output to the planner stays with the run that ran the command, and a slot
     /// with no bytes yet cannot be handed, since each store would read the file for itself.
     #[test]

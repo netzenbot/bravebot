@@ -4256,6 +4256,8 @@ the delegate has to hold them as files.
 `verified-by: bravebot_core::policy::a_reference_is_handed_to_a_delegate_without_saying_where_it_came_from`
 `verified-by: bravebot_core::slot::a_handed_slot_is_the_same_bytes_with_the_same_restrictions_under_a_new_name`
 `verified-by: bravebot_core::slot::a_handed_slot_is_not_command_output_and_an_unread_one_is_not_handed`
+`verified-by: bravebot_core::slot::a_handed_slot_is_read_through_the_receiving_store_after_the_source_store_is_dropped`
+`verified-by: bravebot_core::policy::a_handed_reference_keeps_the_origin_its_parent_recorded`
 `verified-by: bravebot_agent::turn::a_delegate_reads_the_reference_it_was_handed_and_is_not_told_the_files_name`
 `verified-by: bravebot_agent::turn::a_delegate_reads_and_writes_through_the_reference_it_was_handed`
 `verified-by: bravebot_agent::turn::a_delegate_hands_a_reference_on_to_a_delegate_of_its_own`

@@ -436,8 +436,10 @@ at it again, read it and vet it again]";
 
 /// The record a session carries from one turn to the next.
 ///
-/// Not `Clone`: the quarantine holds the only copy of content nobody may read, and a second
-/// store would be a second place for a reference to resolve differently.
+/// Not `Clone`: the quarantine holds the one copy of content nobody may read, and a second
+/// store with a copy of its own would be a second place for a reference to resolve differently.
+/// A delegate handed a reference shares that copy under a name of its own and holds no second
+/// one (DELEGATE-79).
 #[derive(Debug)]
 #[expect(
     clippy::struct_excessive_bools,
