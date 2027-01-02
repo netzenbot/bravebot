@@ -302,6 +302,9 @@ pub struct Repository {
     admin: PathBuf,
     /// The working tree, where there is one to name.
     work_tree: Option<PathBuf>,
+    /// The working tree's root as the caller opened it, set by
+    /// [`Repository::read_work_tree_from`]. A status lists and opens beneath it where it is set.
+    held: Option<bravebot_sandbox::beneath::Root>,
     /// The commit a status compares with in place of `HEAD`, set by [`Repository::compare_with`].
     base: Option<ObjectId>,
     /// Whether this is a linked worktree, whose `config.worktree` git reads from the entry and this
@@ -375,6 +378,7 @@ impl Repository {
             git_dir: git_dir.to_path_buf(),
             admin: admin.to_path_buf(),
             work_tree,
+            held: None,
             base: None,
             linked,
             refs,
@@ -389,6 +393,15 @@ impl Repository {
         let id = ObjectId::from_hex(commit.as_bytes()).map_err(|_| Declined::Unreadable)?;
         self.base = Some(id);
         Ok(())
+    }
+
+    /// List and open the working tree in a status beneath `root`, which the caller opened on the
+    /// working tree with no link followed at its own name, so a link a program put there since is
+    /// not read through (CHECKOUT-13). The kind, size and times of a tracked file are still read
+    /// by path, and the file is opened beneath `root` and read only where it is the file those
+    /// described.
+    pub fn read_work_tree_from(&mut self, root: bravebot_sandbox::beneath::Root) {
+        self.held = Some(root);
     }
 
     /// Answer `request`. `withheld` says, for a repository-relative path, whether the trust map
@@ -4934,6 +4947,46 @@ mod tests {
             let answer = status(&repo, None).map(|answer| answer.text);
             std::fs::remove_dir_all(&outside).ok();
             assert_eq!(answer, Err(Declined::Linked));
+        }
+
+        /// CHECKOUT-13. A status given a root the caller opened lists and opens beneath that
+        /// directory: with the working tree moved away and a link to a directory outside put at
+        /// its path before the walk lists it, no name from outside is listed. Rejects a walk that
+        /// lists the working tree from its path once the caller has checked the root, which
+        /// prints `?? secret.txt` from outside.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_status_given_a_held_root_lists_nothing_through_a_link_put_at_its_path() {
+            let repo = Repo::new("status-held-root");
+            let outside = repo.root.with_file_name("status-held-root-outside");
+            let moved = repo.root.with_file_name("status-held-root-moved");
+            for directory in [&outside, &moved] {
+                std::fs::remove_dir_all(directory).ok();
+            }
+            std::fs::create_dir_all(&outside).expect("outside");
+            std::fs::write(outside.join("secret.txt"), "outside\n").expect("outside file");
+            write(&repo, "new.txt", "new\n");
+
+            let mut opened = repo.opened().expect("opened");
+            let held = bravebot_sandbox::beneath::Root::no_follow(&repo.root).expect("root");
+            opened.read_work_tree_from(held);
+            let (root, target, aside) = (repo.root.clone(), outside.clone(), moved.clone());
+            let swapped = std::rc::Rc::new(std::cell::Cell::new(false));
+            let seen = swapped.clone();
+            let _held = crate::git::status::hold_listings(move |dir| {
+                if dir.is_empty() && !seen.replace(true) {
+                    std::fs::rename(&root, &aside).expect("moved");
+                    std::os::unix::fs::symlink(&target, &root).expect("link");
+                }
+            });
+            let answer = opened
+                .answer(&request(Query::Status, None, None), &|_| false)
+                .map(|answer| answer.text);
+            std::fs::remove_file(&repo.root).ok();
+            std::fs::rename(&moved, &repo.root).ok();
+            std::fs::remove_dir_all(&outside).ok();
+            assert!(swapped.get(), "the walk never listed the root");
+            assert_eq!(answer.as_deref(), Ok("?? new.txt\n"));
         }
 
         #[test]

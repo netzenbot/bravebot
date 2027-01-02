@@ -8769,6 +8769,9 @@ fn apply_checkout<S: Sink, C: Confirmer>(
         }
         Some(_) => return Produced::problem("error: 'paths' is a list of paths"),
     };
+    if let Some(refusal) = root_replaced(workspace, &id) {
+        return Produced::problem(refusal);
+    }
     let offered = offered(policy, workspace, &kept, given.as_deref(), tools.beside);
     let paths: Vec<String> = match given {
         None => offered.paths.iter().cloned().collect(),
@@ -8917,6 +8920,29 @@ fn only_recorded(
     Ok(given)
 }
 
+/// The refusal of an apply from the kept checkout `id` where its root is no longer the directory
+/// the session made: a link, something other than a directory, or another directory stands at its
+/// path (CHECKOUT-14). `None` where the root is that directory.
+///
+/// Asked before [`offered`], so the status, the test of what is gone from the checkout and the
+/// file read decide nothing from what stands there, and nobody is asked. It is decided from the
+/// kind and the identity of a directory, never from a name or a byte in it, and the sentence
+/// names the number the caller gave and nothing from the link or its target.
+fn root_replaced(workspace: &Workspace, id: &str) -> Option<String> {
+    matches!(
+        workspace.checkout_root_as_made(id),
+        Err(crate::workspace::CheckoutRead::RootChanged)
+    )
+    .then(|| {
+        format!(
+            "refused: checkout {id} is no longer the directory this session made: a link, \
+             something other than a directory, or another directory stands at its path, so \
+             nothing there is read or brought back. Nobody was asked, and nothing was written \
+             or removed."
+        )
+    })
+}
+
 /// What `/checkouts apply` brought back: the driver's own account of each file, and whether any
 /// file was written.
 pub(crate) struct Brought {
@@ -8947,6 +8973,9 @@ pub(crate) fn apply_kept_checkout<S: Sink, C: Confirmer>(
     else {
         return Err(format!("the session keeps no checkout {id}"));
     };
+    if let Some(refusal) = root_replaced(tools.workspace, id) {
+        return Err(refusal);
+    }
     let given = (!paths.is_empty()).then_some(paths.as_slice());
     let offered = offered(policy, tools.workspace, &kept, given, tools.beside);
     let paths = match paths.is_empty() {

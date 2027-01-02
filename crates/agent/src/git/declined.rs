@@ -68,6 +68,9 @@ pub enum Declined {
     SparseIndex,
     Bare,
     Elsewhere,
+    /// A checkout's root is a link, is not a directory, or is not the directory the session made
+    /// (CHECKOUT-13).
+    CheckoutRoot,
 }
 
 impl Declined {
@@ -248,6 +251,11 @@ impl Declined {
                  through core.excludesFile, core.attributesFile or attr.tree, which {reader} does \
                  not read."
             ),
+            Declined::CheckoutRoot => format!(
+                "{named} is no longer the directory this session made: a link, something other \
+                 than a directory, or another directory stands at its path, so {reader} reads \
+                 nothing there."
+            ),
         }
     }
 
@@ -287,6 +295,8 @@ impl Declined {
             Declined::DiffNeedsTwo => Some("To compare with the working tree, use run."),
             // A deny rule's two refusals, for the reason above.
             Declined::Fenced | Declined::Withheld(_) => None,
+            // git run there would read whatever stands at the path now, which is not the checkout.
+            Declined::CheckoutRoot => None,
             // Questions this reader answers, asked about something that is not there or asked the
             // wrong way round. The sentence already says what to ask instead, and git would answer
             // no better.

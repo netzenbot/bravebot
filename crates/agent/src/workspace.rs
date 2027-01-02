@@ -592,6 +592,45 @@ fn listed(made: &Mutex<Vec<Made>>) -> Vec<SessionCheckout> {
         .collect()
 }
 
+/// Whether the directory open as `root` holds no file at `relative`: nothing is there, or a
+/// directory is. Each name is read from its entry in the directory opened before it, with no link
+/// followed, so the answer comes from beneath the root the caller opened. `false` where a link
+/// stands on the way or at the end, and where the file system will not say.
+#[cfg(unix)]
+fn gone_beneath(root: &bravebot_sandbox::beneath::Root, relative: &Path) -> bool {
+    use rustix::fs::FileType;
+    let Ok(mut at) = root.listed(Path::new("")) else {
+        return false;
+    };
+    let mut directory = false;
+    let mut parts = relative.components().peekable();
+    while let Some(part) = parts.next() {
+        let std::path::Component::Normal(name) = part else {
+            return false;
+        };
+        let found = match at.stat(name) {
+            Ok(found) => FileType::from_raw_mode(found.st_mode),
+            Err(error) => return error.kind() == std::io::ErrorKind::NotFound,
+        };
+        match found {
+            FileType::Symlink => return false,
+            FileType::Directory => {
+                directory = true;
+                if parts.peek().is_some() {
+                    let Ok(next) = at.child(name) else {
+                        return false;
+                    };
+                    at = next;
+                }
+            }
+            // Something other than a directory holds nothing beneath it.
+            _ if parts.peek().is_some() => return true,
+            _ => directory = false,
+        }
+    }
+    directory
+}
+
 /// The largest file [`Workspace::read_checkout_file`] reads, so one write cannot hold the whole of
 /// memory.
 const CHECKOUT_FILE_CEILING: u64 = 16 * 1024 * 1024;
@@ -5364,6 +5403,14 @@ impl Workspace {
     ) -> Result<crate::git::Listing, crate::git::Declined> {
         use crate::git::Declined;
         let made = self.session_checkout(id).ok_or(Declined::NoRepository)?;
+        // Opened before anything is read there, and the one directory the walk lists and opens
+        // beneath, so a link or another directory at the checkout's path is not read (CHECKOUT-13).
+        let held = made.root().map_err(|refused| match refused {
+            checkouts::RootNotOpened::Gone => Declined::NoRepository,
+            checkouts::RootNotOpened::Changed => Declined::CheckoutRoot,
+            checkouts::RootNotOpened::Unreadable => Declined::Unreadable,
+        })?;
+        let mut held = Some(held);
         let root = made.path.to_string_lossy().into_owned();
         let tree_key = self.trust_key(&root);
         // Exclusive: `observe_repository` emits the observation and a trail line inside this
@@ -5379,6 +5426,9 @@ impl Workspace {
             self.surveyed_linked(policy, &made.git_dir, &entry, query, deadline)?;
             let mut opened =
                 crate::git::Repository::open_linked(&made.git_dir, &entry, &made.path)?;
+            if let Some(held) = held.take() {
+                opened.read_work_tree_from(held);
+            }
             if since_made {
                 opened.compare_with(&made.commit)?;
             }
@@ -5430,29 +5480,47 @@ impl Workspace {
     /// checkout's, and where the file system will not say. A file the status
     /// lists as deleted can still be there, as after `git rm --cached`, and is then not removed
     /// from the working directory. Read from names and metadata, never from bytes.
+    ///
+    /// The checkout's root is opened as the status and the file read open it
+    /// ([`Made::root`]), and `false` is the answer where it is a link, is not a directory or is
+    /// not the directory the session made, so nothing is a deletion for being absent from what
+    /// stands at the checkout's path. On Unix each name is read from its entry in the directory
+    /// opened before it, beneath that root.
     pub(crate) fn gone_from_checkout(&self, id: &str, relative: &str) -> bool {
         let Some(made) = self.session_checkout(id) else {
             return false;
         };
-        let mut at = made.path.clone();
-        let mut directory = false;
-        for part in Path::new(relative).components() {
-            let std::path::Component::Normal(part) = part else {
-                return false;
-            };
-            at.push(part);
-            match std::fs::symlink_metadata(&at) {
-                Ok(meta) if meta.file_type().is_symlink() => return false,
-                Ok(meta) => directory = meta.is_dir(),
-                Err(error) => {
-                    return matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    );
+        let Ok(root) = made.root() else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            gone_beneath(&root, Path::new(relative))
+        }
+        #[cfg(not(unix))]
+        {
+            // No descriptor is held here, so the names are read by path beneath the root checked.
+            drop(root);
+            let mut at = made.path.clone();
+            let mut directory = false;
+            for part in Path::new(relative).components() {
+                let std::path::Component::Normal(part) = part else {
+                    return false;
+                };
+                at.push(part);
+                match std::fs::symlink_metadata(&at) {
+                    Ok(meta) if meta.file_type().is_symlink() => return false,
+                    Ok(meta) => directory = meta.is_dir(),
+                    Err(error) => {
+                        return matches!(
+                            error.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                        );
+                    }
                 }
             }
+            directory
         }
-        directory
     }
 
     /// Why the working directory's `relative` is not removed by an apply, or `Ok` where it is a
@@ -5572,6 +5640,11 @@ impl Workspace {
     /// is compared with anything. The label comes from the map's rule for the checkout's path,
     /// which is the rule the working directory's path has unless a write in the checkout has made
     /// it untrusted since.
+    ///
+    /// The checkout's root is opened first with no link followed at its own name and has to be the
+    /// directory the session made ([`CheckoutRead::RootChanged`] otherwise), and the file is opened
+    /// beneath that descriptor, so a link or another directory a program left at the checkout's
+    /// path is not read through.
     pub fn read_checkout_file<S: Sink>(
         &self,
         policy: &Policy<'_, S>,
@@ -5579,25 +5652,42 @@ impl Workspace {
         relative: &str,
         listed: &std::collections::BTreeSet<String>,
     ) -> Result<Labelled<String>, CheckoutRead> {
-        self.read_checkout_file_through(
-            policy,
-            id,
-            relative,
-            listed,
-            &mut bravebot_sandbox::beneath::open,
-        )
+        self.read_checkout_file_through(policy, id, relative, listed, &mut |root, relative| {
+            root.open(relative)
+        })
+    }
+
+    /// Whether the session's checkout `id` is still the directory the session made: `Ok`, or the
+    /// refusal [`Workspace::read_checkout_file`] would give for its root (CHECKOUT-14). A caller
+    /// that is about to decide anything from the checkout asks this first. Read from the kind and
+    /// the identity of the directory at the checkout's path, never from a name or a byte in it.
+    pub fn checkout_root_as_made(&self, id: &str) -> Result<(), CheckoutRead> {
+        let made = self
+            .session_checkout(id)
+            .ok_or(CheckoutRead::NoSuchCheckout)?;
+        Self::root_of(&made).map(|_| ())
+    }
+
+    /// The root of `made`, opened to read beneath, or the file read's refusal.
+    fn root_of(made: &Made) -> Result<bravebot_sandbox::beneath::Root, CheckoutRead> {
+        made.root().map_err(|refused| match refused {
+            checkouts::RootNotOpened::Gone => CheckoutRead::NoSuchCheckout,
+            checkouts::RootNotOpened::Changed => CheckoutRead::RootChanged,
+            checkouts::RootNotOpened::Unreadable => CheckoutRead::NotAFile,
+        })
     }
 
     /// [`Workspace::read_checkout_file`], opening the file with `open`, given the checkout's root
-    /// and the path beneath it. Production passes [`bravebot_sandbox::beneath::open`]; a test passes a walk
-    /// that changes the checkout between the names it opens.
+    /// as it was opened and the path beneath it. Production passes
+    /// [`bravebot_sandbox::beneath::Root::open`]; a test passes a walk that changes the checkout
+    /// between the names it opens.
     fn read_checkout_file_through<S: Sink>(
         &self,
         policy: &Policy<'_, S>,
         id: &str,
         relative: &str,
         listed: &std::collections::BTreeSet<String>,
-        open: &mut dyn FnMut(&Path, &Path) -> CheckoutOpened,
+        open: &mut dyn FnMut(&bravebot_sandbox::beneath::Root, &Path) -> CheckoutOpened,
     ) -> Result<Labelled<String>, CheckoutRead> {
         use bravebot_sandbox::beneath::Refused;
         use std::io::Read as _;
@@ -5609,8 +5699,9 @@ impl Workspace {
         if !candidate {
             return Err(CheckoutRead::NotACandidate);
         }
+        let root = Self::root_of(&made)?;
         let (opened, metadata) =
-            open(&made.path, Path::new(relative)).map_err(|refused| match refused {
+            open(&root, Path::new(relative)).map_err(|refused| match refused {
                 Refused::NotNormal => CheckoutRead::NotACandidate,
                 Refused::Missing | Refused::Unreadable(_) => CheckoutRead::NotAFile,
                 Refused::Linked => CheckoutRead::Linked,
@@ -8510,7 +8601,7 @@ mod tests {
     #[cfg(unix)]
     fn read_through(
         workspace: &Workspace,
-        open: &mut dyn FnMut(&Path, &Path) -> CheckoutOpened,
+        open: &mut dyn FnMut(&bravebot_sandbox::beneath::Root, &Path) -> CheckoutOpened,
     ) -> Result<String, CheckoutRead> {
         use bravebot_core::{CapabilitySet, ReleasePlan, Routing};
         let mut sink = bravebot_core::RecordingSink::new();
@@ -8551,12 +8642,12 @@ mod tests {
         for (place, target) in [("docs", ""), ("docs/a.md", "a.md")] {
             let (base, workspace) = checkout_beside_outside("checkout-read-swap");
             let outside = base.join("outside").join(target);
+            let checkout = base.join("c1");
             let mut swapped = false;
             let read = read_through(&workspace, &mut |root, relative| {
-                let held = bravebot_sandbox::beneath::hold(root).unwrap();
-                bravebot_sandbox::beneath::walk_with(&held, relative, &mut |next| {
+                root.walk_with(relative, &mut |next| {
                     if next == Path::new(place) {
-                        swap_for_link(&root.join(place), &outside);
+                        swap_for_link(&checkout.join(place), &outside);
                         swapped = true;
                     }
                 })
@@ -8571,6 +8662,125 @@ mod tests {
         }
     }
 
+    /// CHECKOUT-14. A kept checkout whose directory a program moved away, leaving at its path a
+    /// link to a directory outside, a file, or another directory holding the same name, is refused
+    /// by its root and no byte from what stands there is offered as the write. The directory the
+    /// session made is read while it is at the path, and again once it is moved back. Rejects a
+    /// read that opens the root as `beneath::open` does, following a link at its name, which
+    /// returns "OUTSIDE"; one that checks the root for a link alone, which returns "OUTSIDE" from
+    /// the other directory; and one that refuses every root it holds a descriptor for.
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_whose_root_was_replaced_offers_no_byte_from_what_stands_there() {
+        let opens =
+            &mut |root: &bravebot_sandbox::beneath::Root, relative: &Path| root.open(relative);
+        let refused = |read: Result<String, CheckoutRead>, what: &str| {
+            assert!(
+                !read.as_ref().is_ok_and(|text| text.contains("OUTSIDE")),
+                "{what}: bytes from outside the checkout were offered"
+            );
+            assert_eq!(read, Err(CheckoutRead::RootChanged), "{what}");
+        };
+
+        let (base, workspace) = checkout_beside_outside("checkout-read-root-link");
+        std::fs::create_dir_all(base.join("other/docs")).unwrap();
+        std::fs::write(base.join("other/docs/a.md"), "OUTSIDE").unwrap();
+        assert_eq!(workspace.checkout_root_as_made("c1"), Ok(()));
+        swap_for_link(&base.join("c1"), &base.join("other"));
+        refused(read_through(&workspace, opens), "a link");
+        assert_eq!(
+            workspace.checkout_root_as_made("c1"),
+            Err(CheckoutRead::RootChanged)
+        );
+        std::fs::remove_file(base.join("c1")).unwrap();
+        std::fs::write(base.join("c1"), "OUTSIDE").unwrap();
+        refused(read_through(&workspace, opens), "a file");
+        std::fs::remove_dir_all(&base).ok();
+
+        // Another directory at the path, where the session holds the one it made.
+        let (base, workspace) = checkout_beside_outside("checkout-read-root-other");
+        let claim = std::fs::File::open(base.join("c1")).unwrap();
+        locked(&workspace.kept.session_checkouts)[0]._claim = Some(Arc::new(claim));
+        assert_eq!(read_through(&workspace, opens).as_deref(), Ok("inside"));
+        std::fs::rename(base.join("c1"), base.join("c1.moved")).unwrap();
+        std::fs::create_dir_all(base.join("c1/docs")).unwrap();
+        std::fs::write(base.join("c1/docs/a.md"), "OUTSIDE").unwrap();
+        refused(read_through(&workspace, opens), "another directory");
+        assert_eq!(
+            workspace.checkout_root_as_made("c1"),
+            Err(CheckoutRead::RootChanged)
+        );
+        std::fs::remove_dir_all(base.join("c1")).unwrap();
+        std::fs::rename(base.join("c1.moved"), base.join("c1")).unwrap();
+        assert_eq!(
+            read_through(&workspace, opens).as_deref(),
+            Ok("inside"),
+            "the directory the session made was refused once it was back"
+        );
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// CHECKOUT-14. Whether a path is gone from a kept checkout is read beneath the directory the
+    /// session made. There, a name that is missing and a directory at the path are gone, and a
+    /// file, a link at the path and a link on the way are not. Where a program moved the
+    /// directory away and left a link, a file or another directory at its path, nothing is gone,
+    /// so no file of the working directory is offered as a removal for being absent from what
+    /// stands there. Rejects a test that walks from the checkout's path by name, which answers
+    /// "gone" for every file the link's target does not hold, and one that refuses a link at the
+    /// root and accepts another directory.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_is_gone_from_a_checkout_only_beneath_the_directory_the_session_made() {
+        let (base, workspace) = checkout_beside_outside("checkout-gone-root");
+        let gone = |relative: &str| workspace.gone_from_checkout("c1", relative);
+        std::os::unix::fs::symlink(base.join("outside"), base.join("c1/linked")).unwrap();
+        for (relative, expected) in [
+            ("docs/a.md", false),
+            ("docs/none.md", true),
+            ("none/a.md", true),
+            ("docs/a.md/under", true),
+            ("docs", true),
+            ("linked", false),
+            ("linked/none.md", false),
+            ("../outside/none.md", false),
+            ("", false),
+        ] {
+            assert_eq!(gone(relative), expected, "{relative:?}");
+        }
+
+        let absent = ["docs/a.md", "docs/none.md", "docs", "none.md"];
+        swap_for_link(&base.join("c1"), &base.join("outside"));
+        for relative in absent {
+            assert!(!gone(relative), "a link: {relative} is gone");
+        }
+        std::fs::remove_file(base.join("c1")).unwrap();
+        std::fs::write(base.join("c1"), "OUTSIDE").unwrap();
+        for relative in absent {
+            assert!(!gone(relative), "a file: {relative} is gone");
+        }
+        std::fs::remove_dir_all(&base).ok();
+
+        // Another directory at the path, where the session holds the one it made.
+        let (base, workspace) = checkout_beside_outside("checkout-gone-root-other");
+        let gone = |relative: &str| workspace.gone_from_checkout("c1", relative);
+        let claim = std::fs::File::open(base.join("c1")).unwrap();
+        locked(&workspace.kept.session_checkouts)[0]._claim = Some(Arc::new(claim));
+        assert!(gone("docs/none.md"));
+        std::fs::rename(base.join("c1"), base.join("c1.moved")).unwrap();
+        std::fs::create_dir(base.join("c1")).unwrap();
+        for relative in absent {
+            assert!(!gone(relative), "another directory: {relative} is gone");
+        }
+        std::fs::remove_dir(base.join("c1")).unwrap();
+        std::fs::rename(base.join("c1.moved"), base.join("c1")).unwrap();
+        assert!(
+            gone("docs/none.md"),
+            "nothing is gone from the directory the session made once it is back"
+        );
+        assert!(!gone("docs/a.md"));
+        std::fs::remove_dir_all(&base).ok();
+    }
+
     /// CHECKOUT-14. A file in the checkout that is a hard link to a file outside it is refused and
     /// no byte of it is offered as the write, since a hard link is a plain file to the walk. A
     /// file with one link is read and gives its text, and so does the hard-linked file once its
@@ -8583,7 +8793,7 @@ mod tests {
     fn a_checkout_file_with_another_name_is_not_read() {
         let (base, workspace) = checkout_beside_outside("checkout-read-hard");
         let opens =
-            &mut |root: &Path, relative: &Path| bravebot_sandbox::beneath::open(root, relative);
+            &mut |root: &bravebot_sandbox::beneath::Root, relative: &Path| root.open(relative);
         assert_eq!(read_through(&workspace, opens).as_deref(), Ok("inside"));
 
         std::fs::remove_file(base.join("c1/docs/a.md")).unwrap();
@@ -8612,8 +8822,8 @@ mod tests {
     fn a_checkout_file_is_read_from_the_file_it_opened() {
         let (base, workspace) = checkout_beside_outside("checkout-read-opened");
         let read = read_through(&workspace, &mut |root, relative| {
-            let opened = bravebot_sandbox::beneath::open(root, relative);
-            swap_for_link(&root.join("docs"), &base.join("outside"));
+            let opened = root.open(relative);
+            swap_for_link(&base.join("c1/docs"), &base.join("outside"));
             opened
         });
         assert_eq!(read.as_deref(), Ok("inside"));
@@ -8628,10 +8838,10 @@ mod tests {
     fn a_checkout_file_that_grows_past_the_ceiling_after_its_size_was_taken_is_too_large() {
         let (base, workspace) = checkout_beside_outside("checkout-read-grows");
         let read = read_through(&workspace, &mut |root, relative| {
-            let opened = bravebot_sandbox::beneath::open(root, relative);
+            let opened = root.open(relative);
             let file = std::fs::OpenOptions::new()
                 .write(true)
-                .open(root.join(relative))
+                .open(base.join("c1").join(relative))
                 .unwrap();
             file.set_len(CHECKOUT_FILE_CEILING + 1).unwrap();
             opened

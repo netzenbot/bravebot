@@ -103,8 +103,53 @@ pub(super) struct Made {
     pub(super) record: Arc<Record>,
     /// How many working-directory writes had been recorded when it was made (CHECKOUT-14).
     pub(super) after: u64,
-    /// The lock on its directory, held for as long as the session keeps it (CHECKOUT-16).
+    /// The lock on its directory, held for as long as the session keeps it (CHECKOUT-16). The
+    /// descriptor is also the directory the session made, which [`Made::root`] compares the
+    /// directory at `path` with (CHECKOUT-13, CHECKOUT-14). `None` off Unix, and on Unix where a
+    /// resume could not take the lock.
     pub(super) _claim: Option<Arc<std::fs::File>>,
+}
+
+/// Why a kept checkout's root was not opened to be read beneath (CHECKOUT-13, CHECKOUT-14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RootNotOpened {
+    /// Nothing is at the path.
+    Gone,
+    /// A link, something other than a directory, or a directory other than the one the session
+    /// made stands at the path.
+    Changed,
+    /// The file system would not say.
+    Unreadable,
+}
+
+impl Made {
+    /// Open the checkout's root to read beneath it, following no link at its own name, and refuse
+    /// it unless it is the directory the session made (CHECKOUT-13, CHECKOUT-14).
+    ///
+    /// A program run in the checkout can move the directory away and leave a link, or another
+    /// directory, at its path. On Unix the directory opened is compared, by device and inode, with
+    /// the descriptor the session holds on the directory it made. Where no descriptor is held, a
+    /// link and anything other than a directory are refused and another directory is not told
+    /// apart. A link in a directory above the checkout is followed. The status and the file read
+    /// both go beneath what this returns, so the directory checked is the directory read. Decided
+    /// from the kind and the identity of a directory, never from a name or a byte in it.
+    pub(super) fn root(&self) -> Result<bravebot_sandbox::beneath::Root, RootNotOpened> {
+        use bravebot_sandbox::beneath::{Root, RootRefused};
+        let root = Root::no_follow(&self.path).map_err(|refused| match refused {
+            RootRefused::Linked | RootRefused::NotADirectory => RootNotOpened::Changed,
+            RootRefused::Missing => RootNotOpened::Gone,
+            RootRefused::Unreadable(_) => RootNotOpened::Unreadable,
+        })?;
+        #[cfg(unix)]
+        if let Some(claim) = &self._claim {
+            match root.is_the_directory_open_as(&**claim) {
+                Ok(true) => {}
+                Ok(false) => return Err(RootNotOpened::Changed),
+                Err(_) => return Err(RootNotOpened::Unreadable),
+            }
+        }
+        Ok(root)
+    }
 }
 
 impl Made {
@@ -269,6 +314,9 @@ pub enum CheckoutRead {
     TooLarge,
     /// A deny rule covers the path.
     Denied,
+    /// The checkout's root is a link, is not a directory, or is not the directory the session
+    /// made.
+    RootChanged,
 }
 
 impl CheckoutRead {
@@ -283,6 +331,10 @@ impl CheckoutRead {
             Self::NotText => "it is not text",
             Self::TooLarge => "it is too large to bring back",
             Self::Denied => "a deny rule covers it",
+            Self::RootChanged => {
+                "the checkout is no longer the directory this session made, and nothing is read \
+                 from what stands at its path"
+            }
         }
     }
 }
@@ -361,8 +413,10 @@ impl CheckoutInfo {
         let operation = bravebot_core::event::ChangeOperation::Checkout {
             made_for: self.made.delegate,
         };
-        // A program can leave a link where the checkout was, and both reads would follow it into
-        // another tree, so neither is made then.
+        // A program can leave a link where the checkout was. The status declines one (CHECKOUT-13).
+        // The walk after it goes by path and would follow one into another tree, and is made only
+        // where the status answers. Neither runs where the path is not a directory now. A link put
+        // there after the status opened the root is followed by the walk.
         let status = std::fs::symlink_metadata(self.path())
             .is_ok_and(|meta| meta.is_dir())
             .then(|| {

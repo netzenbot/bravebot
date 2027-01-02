@@ -82192,6 +82192,183 @@ fn a_typed_checkouts_apply_asks_about_each_recorded_file() {
     assert!(asked_nobody.seen.is_empty());
 }
 
+/// CHECKOUT-14. A kept checkout whose directory a program moved away, leaving at its path a link to
+/// a directory outside the workspace or another directory, is not applied. `apply_checkout`,
+/// `/checkouts apply` and the look are refused with the driver's sentence before anything is read
+/// there, with `paths` and without, so nobody is asked, nothing is written or removed, and no name
+/// or byte from what stands at the path reaches the planner. The checkout stays listed, and is
+/// applied once its directory is back.
+///
+/// Rejects an apply that goes on to the status and the file read, which answers with a count of
+/// files brought back and a line a file; a refusal made only where no `paths` is given; and a
+/// refusal of every kept checkout.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+fn a_kept_checkout_whose_root_was_replaced_is_not_applied_and_nobody_is_asked() {
+    const REFUSED: &str = "refused: checkout c1 is no longer the directory this session made: a \
+                           link, something other than a directory, or another directory stands \
+                           at its path, so nothing there is read or brought back. Nobody was \
+                           asked, and nothing was written or removed.";
+    const BEHIND: &str = "zq-behind-the-root.dat";
+    let (workspace, scratch, home, trust) = a_checkout_kept_after_a_worker_wrote(
+        "checkout-apply-root-replaced",
+        &[("out.txt", "from the delegate")],
+    );
+    // A file the checkout's commit holds and what stands at its path does not, which an apply
+    // reading through the path would put to the person as a removal.
+    std::fs::write(scratch.path.join("README"), "committed\n").unwrap();
+    let outside = Scratch::new("checkout-apply-root-replaced-outside");
+    let holding = |directory: &std::path::Path| {
+        for name in ["a.txt", "out.txt", BEHIND] {
+            std::fs::write(directory.join(name), "OUTSIDE-BYTES\n").unwrap();
+        }
+    };
+    let root = workspace.session_checkouts()[0].path.clone();
+    let moved = root.with_file_name("c1-moved-away");
+    std::fs::rename(&root, &moved).unwrap();
+    let egress = bravebot_net::Egress::new();
+    let typed = config_for("http://127.0.0.1:1");
+    let task = Task::new("/checkouts apply c1").with_home(Some(home.path.clone()));
+    let nothing_landed = |case: &str| {
+        for name in ["a.txt", "out.txt", BEHIND] {
+            assert!(
+                !scratch.path.join(name).exists(),
+                "{case}: {name} was written into the working directory"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(scratch.path.join("README")).ok(),
+            Some("committed\n".to_string()),
+            "{case}: a file of the working directory was removed or changed"
+        );
+        let kept = workspace.session_checkouts();
+        assert_eq!(kept.len(), 1, "{case}: the checkout left the list");
+        assert!(!kept[0].applied, "{case}: the checkout was marked applied");
+    };
+
+    for case in ["a link", "another directory"] {
+        if case == "a link" {
+            holding(&outside.path);
+            std::os::unix::fs::symlink(&outside.path, &root).unwrap();
+        } else {
+            std::fs::remove_file(&root).unwrap();
+            std::fs::create_dir(&root).unwrap();
+            holding(&root);
+        }
+
+        // The planner's call, without `paths` and with a path the driver recorded.
+        let (endpoint, received) = serve_sequence(vec![
+            tool_request_2("apply_checkout", r#"{"checkout":"c1"}"#),
+            tool_request_2("apply_checkout", r#"{"checkout":"c1","paths":["out.txt"]}"#),
+            reply_with("done"),
+        ]);
+        let mut asked_nobody = RecordingConfirmer::approving();
+        let mut sink = RecordingSink::new();
+        turns::run_with_trust(
+            &config_for(&endpoint),
+            &egress,
+            &workspace,
+            &Task::new("BRING-THE-CHECKOUT-BACK")
+                .offering_every_tool_in_full()
+                .with_home(Some(home.path.clone())),
+            &mut asked_nobody,
+            &mut sink,
+            trust.clone(),
+        )
+        .expect("turn runs");
+        let told = every_request(&received);
+        assert!(
+            asked_nobody.seen.is_empty(),
+            "{case}: the person was asked: {:?}",
+            asked_nobody.seen
+        );
+        nothing_landed(case);
+        assert!(
+            !told
+                .iter()
+                .any(|body| body.contains(BEHIND) || body.contains("OUTSIDE-BYTES")),
+            "{case}: the planner was given a name or a byte from what stands at the path"
+        );
+        let last = told.last().expect("the planner was asked nothing");
+        assert_eq!(
+            last.matches(REFUSED).count(),
+            2,
+            "{case}: the refusal is not the result of both calls: {last}"
+        );
+        assert!(
+            !checkout_events(&sink)
+                .iter()
+                .any(|(_, detail)| detail.starts_with("applied from ")),
+            "{case}: the trail records an apply"
+        );
+
+        // `/checkouts apply`, without paths and with a recorded one.
+        for paths in [Vec::new(), vec!["out.txt".to_string()]] {
+            let mut asked_nobody = RecordingConfirmer::approving();
+            let refused = turn::apply_checkout_asked_for(
+                &typed,
+                &egress,
+                &workspace,
+                &task,
+                "c1",
+                &paths,
+                &mut asked_nobody,
+                &mut RecordingSink::new(),
+                trust.clone(),
+                &bravebot_core::cancel::Cancel::new(),
+            );
+            assert!(
+                asked_nobody.seen.is_empty(),
+                "{case}, {paths:?}: the person was asked: {:?}",
+                asked_nobody.seen
+            );
+            nothing_landed(case);
+            assert_eq!(refused.err().as_deref(), Some(REFUSED), "{case}, {paths:?}");
+        }
+
+        // The window's look.
+        let looked = turn::look_at_checkout_asked_for(
+            &typed,
+            &egress,
+            &workspace,
+            &task,
+            "c1",
+            &[],
+            &mut RecordingSink::new(),
+            trust.clone(),
+        );
+        assert_eq!(looked.err().as_deref(), Some(REFUSED), "{case}");
+    }
+
+    // The directory the session made, back at its path.
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::rename(&moved, &root).unwrap();
+    let mut approving = RecordingConfirmer::approving();
+    let applied = turn::apply_checkout_asked_for(
+        &typed,
+        &egress,
+        &workspace,
+        &task,
+        "c1",
+        &[],
+        &mut approving,
+        &mut RecordingSink::new(),
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("the checkout was refused once its directory was back");
+    assert_eq!(approving.seen.len(), 1, "{}", applied.text);
+    assert!(applied.applied, "{}", applied.text);
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("out.txt")).ok(),
+        Some("from the delegate".to_string()),
+        "{}",
+        applied.text
+    );
+}
+
 /// TRUST-10 and CHECKOUT-14. A recorded file whose directory in the working directory is a link
 /// out of it is refused before the person is asked, and the line for that file says so. Every file
 /// of an apply is put to the person whatever the trust map says, so a file that cannot land would

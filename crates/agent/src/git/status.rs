@@ -17,7 +17,7 @@ use super::diff::family;
 use super::out::{Out, in_scope, join};
 use super::survey::{present, read_beneath, read_if_present};
 use super::{Declined, Repository};
-use bravebot_sandbox::beneath::{Kind as Listing, Listed};
+use bravebot_sandbox::beneath::{Kind as Listing, Listed, Root};
 
 const FLAG_ASSUME_VALID: u16 = 0x8000;
 pub(super) const FLAG_EXTENDED: u16 = 0x4000;
@@ -471,6 +471,9 @@ enum Worktree {
 
 struct Walk<'a> {
     root: &'a Path,
+    /// The working tree's root as the caller opened it, where it did
+    /// ([`Repository::read_work_tree_from`]).
+    held: Option<&'a Root>,
     tracked: HashSet<Vec<u8>>,
     /// The names in `tracked` that the index holds unconflicted and not as a submodule.
     tracked_files: HashSet<Vec<u8>>,
@@ -513,7 +516,8 @@ impl Walk<'_> {
         let full = self.root.join(path);
         match std::fs::symlink_metadata(&full) {
             Ok(meta) if meta.file_type().is_file() => {
-                let mut file = open_as_seen(self.root, path, &meta)?.ok_or(Declined::Unreadable)?;
+                let mut file =
+                    open_as_seen(self.root, self.held, path, &meta)?.ok_or(Declined::Unreadable)?;
                 let mut bytes = Vec::new();
                 std::io::Read::read_to_end(&mut file, &mut bytes)
                     .map_err(|_| Declined::Unreadable)?;
@@ -580,8 +584,14 @@ impl Walk<'_> {
         before_listing(dir);
         // Listed beneath a descriptor held on the working tree, one name at a time with no link
         // followed, so a directory replaced by a link after its parent listed it as a directory is
-        // declined as a link rather than listed wherever the link points (GIT-8).
-        let listing = match Listed::beneath(self.root, Path::new(dir)) {
+        // declined as a link rather than listed wherever the link points (GIT-8). Where the caller
+        // opened the root, that descriptor is the one held, so a link put at the root's own name
+        // since is not listed through (CHECKOUT-13).
+        let listing = match self.held {
+            Some(held) => held.listed(Path::new(dir)),
+            None => Listed::beneath(self.root, Path::new(dir)),
+        };
+        let listing = match listing {
             Ok(listing) => listing,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             // A refused open is told apart as a link by looking at the name without following it;
@@ -716,6 +726,8 @@ fn hash_blob(
 
 struct Compare<'a> {
     root: &'a Path,
+    /// As [`Walk::held`].
+    held: Option<&'a Root>,
     settings: &'a Settings,
     attributes: &'a Attributes,
     case: Case,
@@ -838,7 +850,7 @@ impl Compare<'_> {
         if self.settings.autocrlf || self.attributes.converts(path, self.case) {
             return Ok(Some(Worktree::NotCompared));
         }
-        let Some(mut file) = open_as_seen(self.root, path, &meta)? else {
+        let Some(mut file) = open_as_seen(self.root, self.held, path, &meta)? else {
             return Ok(Some(Worktree::NotCompared));
         };
         Ok(hash_blob(&mut file, meta.len(), out)?.map(|id| {
@@ -1021,9 +1033,11 @@ impl Drop for HeldListings {
 /// the way swapped for a link, would otherwise be read wherever the link points, and one swapped
 /// for a fifo would hold the open until a writer came. On Unix the open is made beneath a
 /// descriptor held on `root` and follows no link on the way or at the name; elsewhere it is made by
-/// path.
+/// path. Where the caller opened the root as `held`, the Unix open is made beneath that descriptor,
+/// and `root` is not resolved again.
 fn open_as_seen(
     root: &Path,
+    held: Option<&Root>,
     path: &str,
     seen: &std::fs::Metadata,
 ) -> Result<Option<std::fs::File>, Declined> {
@@ -1031,7 +1045,11 @@ fn open_as_seen(
     {
         use bravebot_sandbox::beneath::Refused;
         use std::os::unix::fs::MetadataExt;
-        let (file, opened) = match bravebot_sandbox::beneath::open(root, Path::new(path)) {
+        let found = match held {
+            Some(held) => held.open(Path::new(path)),
+            None => bravebot_sandbox::beneath::open(root, Path::new(path)),
+        };
+        let (file, opened) = match found {
             Ok(found) => found,
             Err(Refused::Linked | Refused::Missing | Refused::NotNormal) => return Ok(None),
             Err(Refused::Unreadable(_)) => return Err(Declined::Unreadable),
@@ -1043,7 +1061,7 @@ fn open_as_seen(
     }
     #[cfg(not(unix))]
     {
-        let _ = seen;
+        let _ = (seen, held);
         std::fs::File::open(root.join(path))
             .map(Some)
             .map_err(|_| Declined::Unreadable)
@@ -1205,8 +1223,10 @@ pub(super) fn answer(
         }
     }
 
+    let held = repo.held.as_ref();
     let mut walk = Walk {
         root,
+        held,
         tracked: HashSet::new(),
         tracked_files: HashSet::new(),
         tracked_dirs: HashSet::new(),
@@ -1268,6 +1288,7 @@ pub(super) fn answer(
 
     let mut compare = Compare {
         root,
+        held,
         settings: &settings,
         attributes: &walk.attributes,
         case,
@@ -1430,7 +1451,7 @@ mod tests {
         std::fs::write(elsewhere.join("file.txt"), "outside").expect("outside");
 
         let seen = std::fs::symlink_metadata(root.join("dir/file.txt")).expect("seen");
-        let mut file = open_as_seen(&root, "dir/file.txt", &seen)
+        let mut file = open_as_seen(&root, None, "dir/file.txt", &seen)
             .expect("open")
             .expect("the file the status looked at is opened");
         let mut text = String::new();
@@ -1441,7 +1462,7 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, root.join("dir")).expect("link");
         let seen = std::fs::symlink_metadata(root.join("dir/file.txt")).expect("seen");
         assert!(
-            open_as_seen(&root, "dir/file.txt", &seen)
+            open_as_seen(&root, None, "dir/file.txt", &seen)
                 .expect("open")
                 .is_none(),
             "a file behind a directory swapped for a link was opened"

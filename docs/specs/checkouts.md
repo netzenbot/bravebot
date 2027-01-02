@@ -895,11 +895,21 @@ candidate. It is not read where `paths` names only paths the driver recorded its
 candidate for differing from HEAD on the driver's own comparison: the paths are the ones the status
 printed.
 
+The status opens the checkout's root with no link followed at the root's own name, and lists and
+opens every file beneath that one directory. Where a link or something other than a directory
+stands at the checkout's path, the status is declined. On Unix, where the session holds the
+directory it made, it is also declined where another directory stands there. No name from what
+stands at the path is listed, and none is a candidate. A link in a directory above the checkout is
+followed. Known costs, "The open race is closed on Unix alone", says what holds elsewhere.
+
 `verified-by: bravebot_agent::workspace::a_checkout_records_the_paths_written_in_it`
 `verified-by: bravebot_agent::turn::a_kept_checkout_is_named_with_the_paths_written_in_it`
 `verified-by: bravebot_agent::turn::a_kept_checkouts_redirection_through_a_link_is_named_by_the_typed_spelling`
 `verified-by: bravebot_agent::workspace::a_checkouts_status_lists_what_changed_there_and_what_was_deleted`
 `verified-by: bravebot_agent::workspace::a_checkouts_status_is_declined_where_a_path_is_distrusted_and_says_what_it_left_out`
+`verified-by: bravebot_agent::workspace::a_checkout_whose_root_is_a_link_or_another_directory_has_no_status_and_no_file_read`
+`verified-by: bravebot_agent::git::a_status_given_a_held_root_lists_nothing_through_a_link_put_at_its_path`
+`verified-by: bravebot_sandbox::beneath::a_root_that_is_a_link_is_not_opened_and_a_link_above_it_is_followed`
 
 <a id="CHECKOUT-14"></a>
 ### CHECKOUT-14: a file comes back as a write through the gate, one path at a time
@@ -971,6 +981,24 @@ only context is that request. The trust map comes back changed where a file land
 against the candidates as `apply_checkout`'s `paths` are: one that is not a candidate refuses the
 whole command before anything is asked, and a path typed twice is asked about once.
 
+An apply is refused where the checkout's root is no longer the directory the session made: a link
+or something other than a directory stands at its path, or, on Unix where the session holds the
+directory it made, another directory does. `apply_checkout`, `/checkouts apply` and the window's
+apply and look ([CHECKOUT-24](#CHECKOUT-24)) check the root before the status is read and before
+any path is judged, with `paths` and without. The result is one sentence of the driver's, which
+names the checkout's number and nothing from what stands at the path. Nobody is asked, nothing is
+written or removed, and the checkout is not marked as brought back. The file read and the test of
+whether a path is gone from the checkout open the root the same way, so the read is refused and no
+path is a removal where the root was replaced.
+
+Where a link that leads somewhere or another directory stands there, the checkout stays listed, and
+`/checkouts remove` removes the link, and not what it leads to, or deletes that directory and all it
+holds, with the checkout's `worktrees` entry ([CHECKOUT-15](#CHECKOUT-15)). A checkout whose path
+holds a link with a missing target is not listed. An apply and `/checkouts remove` answer that the
+session keeps no such checkout, and the link and the entry stay. A checkout whose path holds a file
+is listed, and `/checkouts remove` answers that it could not remove it and leaves the file and the
+entry.
+
 A path a status lists as deleted, in the index or in the working tree, where the checkout holds
 nothing at it or a directory, is a removal. It is a candidate, may be named in `paths`, and is
 applied to the working directory before any file is written, so the files under a directory that
@@ -1018,6 +1046,11 @@ that is not text, is named and left.
 `verified-by: bravebot_agent::workspace::a_checkout_file_with_another_name_is_not_read`
 `verified-by: bravebot_agent::workspace::a_checkout_file_is_read_from_the_file_it_opened`
 `verified-by: bravebot_agent::workspace::a_checkout_file_that_grows_past_the_ceiling_after_its_size_was_taken_is_too_large`
+`verified-by: bravebot_agent::turn::a_kept_checkout_whose_root_was_replaced_is_not_applied_and_nobody_is_asked`
+`verified-by: bravebot_agent::workspace::a_checkout_whose_root_was_replaced_offers_no_byte_from_what_stands_there`
+`verified-by: bravebot_agent::workspace::a_checkout_whose_root_is_a_link_or_another_directory_has_no_status_and_no_file_read`
+`verified-by: bravebot_agent::workspace::a_path_is_gone_from_a_checkout_only_beneath_the_directory_the_session_made`
+`verified-by: bravebot_agent::workspace::removing_a_checkout_whose_root_is_a_link_removes_the_link_and_not_its_target`
 `verified-by: bravebot_agent::turn::a_typed_checkouts_apply_asks_about_each_recorded_file`
 `verified-by: bravebot_tui::app::tests::remainder::the_checkouts_command_lists_and_removes_by_number`
 `verified-by: bravebot_tui::checkouts_command::apply_a_number_and_paths_brings_back_only_those_paths`
@@ -1589,6 +1622,30 @@ showing a checkout sends file bytes and applying one writes them ([HOST-3](local
   since the standard library gives no link count there, so the refusal of a hard link in
   [CHECKOUT-14](#CHECKOUT-14) and [CHECKOUT-23](#CHECKOUT-23) holds on Unix alone. On Windows the measuring of a kept checkout also walks its
   directories by path, so it follows a directory swapped for a link and counts what lies beyond it.
+  The root of a kept checkout is opened with no link followed at its own name for the status, the
+  file read of an apply and the test of whether a path is gone from the checkout
+  ([CHECKOUT-13](#CHECKOUT-13), [CHECKOUT-14](#CHECKOUT-14)). On Unix the
+  directory opened is compared, by device and inode, with the directory the session holds locked
+  ([CHECKOUT-16](#CHECKOUT-16)), and the status's listings and every file it or the apply reads are
+  opened beneath that one descriptor. A checkout a resume could not lock is held to the check for a
+  link and for a directory, so another directory put at its path is read as the checkout. The
+  status still reads some things by path: the kind, size and times of a tracked file and of the
+  directories on the way to it, the kind of each `.gitignore` and `.gitattributes`, the target of a
+  tracked link, which is hashed and not shown, and whether a directory is a repository of its own,
+  following a link at its `.git`. A root replaced while a status runs can therefore list a tracked
+  file as deleted or changed, or name an untracked directory in place of the files in it. A file's
+  bytes are read only beneath the directory opened. On Windows the session holds no descriptor on
+  a checkout, so the root is checked by path for a link and for a directory and is then read by
+  path: another directory put at the path is read as the checkout, and a link put there between
+  the check and a read is followed.
+- **A link with a missing target or a file at a kept checkout's path is left for the person to
+  remove.** `/checkouts remove` removes neither ([CHECKOUT-14](#CHECKOUT-14)). The link takes the
+  checkout off the list, and the file leaves it listed.
+- **`/checkouts remove` deletes whatever directory stands at a kept checkout's path**
+  ([CHECKOUT-15](#CHECKOUT-15)). It does not compare it with the directory the session made. A
+  resume takes back the directory that stands at the path, and on Unix locks and holds that one
+  ([CHECKOUT-16](#CHECKOUT-16)), so a directory put there before the resume is accepted as the
+  checkout, and its status and an apply read it.
 - **A carried file is labelled under the name it is carried by, and its other names are not looked
   up.** The carry copies the rules held under the working directory to the checkout and does not ask
   [TRUST-4](trust-map.md#TRUST-4)'s lookup for the other names of a file. A file reached through a

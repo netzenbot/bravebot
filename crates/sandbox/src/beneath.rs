@@ -510,11 +510,17 @@ impl Listed {
     /// followed, as [`open`] follows one. An empty `relative` is `root` itself.
     pub fn beneath(root: &Path, relative: &Path) -> std::io::Result<Self> {
         #[cfg(unix)]
-        let mut listed = Self { held: hold(root)? };
+        let listed = Self { held: hold(root)? };
         #[cfg(not(unix))]
-        let mut listed = Self {
+        let listed = Self {
             path: root.to_path_buf(),
         };
+        listed.down(relative)
+    }
+
+    /// The directory `relative` beneath this one, each name opened in the directory before it.
+    fn down(self, relative: &Path) -> std::io::Result<Self> {
+        let mut listed = self;
         for component in relative.components() {
             let Component::Normal(name) = component else {
                 return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
@@ -646,6 +652,123 @@ fn one_name(name: &OsStr) -> std::io::Result<()> {
     match (components.next(), components.next()) {
         (Some(Component::Normal(only)), None) if only == name => Ok(()),
         _ => Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
+    }
+}
+
+/// Why a directory was not opened as the root of a walk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootRefused {
+    /// A link stands at the root's own name.
+    Linked,
+    /// Something other than a directory and other than a link stands there.
+    NotADirectory,
+    /// Nothing is there, or a name above it is missing.
+    Missing,
+    /// The open failed for another reason, such as a permission.
+    Unreadable(std::io::ErrorKind),
+}
+
+/// A directory held open as the root of a walk, opened with no link followed at its own name.
+///
+/// [`open`] and [`Listed::beneath`] follow a link at the root they are given, which suits a root
+/// the caller resolved. This is for a root a program may have replaced since the caller made it: a
+/// link at its last name is refused, and a link in a directory above it, such as `/var` on macOS,
+/// is followed. On Unix every open and listing made through it starts from the one descriptor, so
+/// the directory a caller checked is the directory read. Elsewhere the root is checked by path and
+/// each later open goes by path, so a root replaced after the check is followed (CHECKOUT-14, Known
+/// costs "The open race is closed on Unix alone").
+pub struct Root {
+    #[cfg(unix)]
+    held: rustix::fd::OwnedFd,
+    #[cfg(not(unix))]
+    path: std::path::PathBuf,
+}
+
+impl Root {
+    /// Open the directory at `path`, refusing a link or anything other than a directory at its
+    /// last name.
+    pub fn no_follow(path: &Path) -> Result<Self, RootRefused> {
+        #[cfg(unix)]
+        {
+            use rustix::io::Errno;
+            match rustix::fs::open(path, DIRECTORY, rustix::fs::Mode::empty()) {
+                Ok(held) => Ok(Self { held }),
+                // `O_NOFOLLOW` refuses a link as a loop, and FreeBSD's as too many links.
+                Err(Errno::LOOP | Errno::MLINK) => Err(RootRefused::Linked),
+                // `O_DIRECTORY` refuses what is not a directory, and some systems refuse a link
+                // that way. The name is looked at without following it to tell the two apart.
+                Err(Errno::NOTDIR) => Err(match std::fs::symlink_metadata(path) {
+                    Ok(found) if found.file_type().is_symlink() => RootRefused::Linked,
+                    Ok(_) => RootRefused::NotADirectory,
+                    Err(_) => RootRefused::Missing,
+                }),
+                Err(Errno::NOENT) => Err(RootRefused::Missing),
+                Err(error) => Err(RootRefused::Unreadable(std::io::Error::from(error).kind())),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            match std::fs::symlink_metadata(path) {
+                Ok(found) if found.file_type().is_symlink() => Err(RootRefused::Linked),
+                Ok(found) if found.is_dir() => Ok(Self {
+                    path: path.to_path_buf(),
+                }),
+                Ok(_) => Err(RootRefused::NotADirectory),
+                Err(error) => Err(match error.kind() {
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
+                        RootRefused::Missing
+                    }
+                    kind => RootRefused::Unreadable(kind),
+                }),
+            }
+        }
+    }
+
+    /// Whether this root is the directory open as `other`, by the device and inode of the two
+    /// descriptors. A directory made at the same path after the first was moved away is another
+    /// directory, and a descriptor held on the first keeps its inode from being given out again.
+    #[cfg(unix)]
+    pub fn is_the_directory_open_as(&self, other: impl rustix::fd::AsFd) -> std::io::Result<bool> {
+        let here = rustix::fs::fstat(&self.held)?;
+        let there = rustix::fs::fstat(other)?;
+        Ok((here.st_dev, here.st_ino) == (there.st_dev, there.st_ino))
+    }
+
+    /// [`open`] beneath this root: `relative` with no link followed on the way or at the end.
+    pub fn open(&self, relative: &Path) -> Result<(std::fs::File, std::fs::Metadata), Refused> {
+        #[cfg(unix)]
+        {
+            open_in(&self.held, relative)
+        }
+        #[cfg(not(unix))]
+        {
+            by_name(&self.path, relative)
+        }
+    }
+
+    /// [`Listed::beneath`] from this root: the directory `relative`, with no link followed on the
+    /// way. An empty `relative` is the root itself.
+    pub fn listed(&self, relative: &Path) -> std::io::Result<Listed> {
+        #[cfg(unix)]
+        let listed = Listed {
+            held: rustix::fs::openat(&self.held, ".", DIRECTORY, rustix::fs::Mode::empty())?,
+        };
+        #[cfg(not(unix))]
+        let listed = Listed {
+            path: self.path.clone(),
+        };
+        listed.down(relative)
+    }
+
+    /// [`walk_with`] beneath this root, for the agent's swap tests.
+    #[cfg(unix)]
+    #[doc(hidden)]
+    pub fn walk_with(
+        &self,
+        relative: &Path,
+        before_open: &mut dyn FnMut(&Path),
+    ) -> Result<(std::fs::File, std::fs::Metadata), Refused> {
+        walk_with(&self.held, relative, before_open)
     }
 }
 
@@ -824,6 +947,90 @@ mod tests {
             );
             remove(&made);
         }
+    }
+
+    /// CHECKOUT-14. A root opened with no link followed at its own name is refused as a link once
+    /// a link to a directory outside stands there, and nothing is opened or listed through it. A
+    /// link in a directory above the root is followed, a root held before the swap still reads its
+    /// own files, and a directory made at the root's path afterwards is not the directory held.
+    /// Rejects a root opened as [`hold`] opens it, which reads "secret" and lists the outside
+    /// directory, a root opened as [`directory`] opens it, which refuses the link above, and an
+    /// identity taken from the path, which answers that the new directory is the old one.
+    #[test]
+    fn a_root_that_is_a_link_is_not_opened_and_a_link_above_it_is_followed() {
+        let made = trees("root-no-follow");
+        let (root, elsewhere) = &made;
+        let names = |root: &Root| {
+            let mut names: Vec<_> = root
+                .listed(Path::new(""))
+                .expect("listed")
+                .entries()
+                .expect("entries")
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect();
+            names.sort();
+            names
+        };
+
+        let held = Root::no_follow(root).expect("a directory");
+        assert_eq!(
+            text(held.open(Path::new("a/b/file.txt"))).as_deref(),
+            Ok("inside")
+        );
+        assert_eq!(names(&held), ["a"]);
+        assert_eq!(
+            held.is_the_directory_open_as(hold(root).expect("root"))
+                .ok(),
+            Some(true)
+        );
+        assert_eq!(
+            held.is_the_directory_open_as(hold(elsewhere).expect("elsewhere"))
+                .ok(),
+            Some(false)
+        );
+
+        // A link above the root, as `/var` is on macOS.
+        let above = elsewhere.join("above");
+        symlink(root.parent().expect("a parent"), &above).expect("link above");
+        let through = above.join(root.file_name().expect("a name"));
+        let reached = Root::no_follow(&through).expect("a link above the root is followed");
+        assert_eq!(
+            text(reached.open(Path::new("a/b/file.txt"))).as_deref(),
+            Ok("inside")
+        );
+
+        assert_eq!(
+            Root::no_follow(&root.join("a/b/file.txt")).err(),
+            Some(RootRefused::NotADirectory)
+        );
+        assert_eq!(
+            Root::no_follow(&root.join("none")).err(),
+            Some(RootRefused::Missing)
+        );
+
+        // The root moved away and a link to the outside directory put at its path.
+        std::fs::rename(root, elsewhere.join("moved")).expect("moved away");
+        symlink(elsewhere, root).expect("link");
+        assert_eq!(Root::no_follow(root).err(), Some(RootRefused::Linked));
+        assert_eq!(
+            text(held.open(Path::new("a/b/file.txt"))).as_deref(),
+            Ok("inside"),
+            "the root held before the swap read through the link"
+        );
+        assert_eq!(names(&held), ["a"]);
+
+        // A directory made at the path is a directory, and not the one held.
+        std::fs::remove_file(root).expect("link removed");
+        std::fs::create_dir(root).expect("another directory");
+        let another = Root::no_follow(root).expect("a directory");
+        assert_eq!(
+            another
+                .is_the_directory_open_as(hold(&elsewhere.join("moved")).expect("moved"))
+                .ok(),
+            Some(false)
+        );
+        remove(&made);
     }
 
     /// CHECKOUT-23. A name that is not there, and a file where a directory is needed, are missing

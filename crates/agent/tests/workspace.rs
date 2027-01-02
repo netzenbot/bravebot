@@ -16808,6 +16808,157 @@ fn the_status_of_a_checkout_removed_by_hand_is_declined_as_no_repository() {
         .expect("the checkout beside it had no status");
 }
 
+/// CHECKOUT-13, CHECKOUT-14. A kept checkout whose directory a program moved away, leaving at its
+/// path a link to a directory outside the workspace, another directory, or a file, has no status
+/// and no file read: the status is declined and the read refused by the root, and no name from
+/// what stands there is listed. The checkout stays listed, and reads again once its directory is
+/// back. Rejects a status that lists the working tree from its path, which lists `a.txt` from the
+/// link's target as untracked, and a root check that refuses a link and accepts another directory.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_checkout_whose_root_is_a_link_or_another_directory_has_no_status_and_no_file_read() {
+    use bravebot_agent::git::Declined;
+    use bravebot_agent::workspace::CheckoutRead;
+    let (_scratch, state, workspace) =
+        repository_with_a_state_directory("checkout-root-replaced", &[("README", "hello\n")]);
+    let mut sink = RecordingSink::new();
+    let mut policy = checkout_policy(&workspace, &mut sink, &["."], &[]);
+    let made = workspace
+        .checkout_for(&policy, &state.path, d1())
+        .expect("a checkout");
+    made.checkout().unwrap().mark_worked_in();
+    let root = made.root().to_path_buf();
+    let names = std::collections::BTreeSet::from(["a.txt".to_string(), "new.txt".to_string()]);
+
+    std::fs::write(root.join("new.txt"), "x\n").unwrap();
+    let listed = workspace
+        .checkout_status(&mut policy, "c1")
+        .expect("a status");
+    assert_eq!(listed.changed, ["new.txt"]);
+    assert!(
+        workspace
+            .read_checkout_file(&policy, "c1", "new.txt", &names)
+            .is_ok()
+    );
+    assert_eq!(workspace.checkout_root_as_made("c1"), Ok(()));
+
+    let outside = state.path.join("outside-the-workspace");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("a.txt"), "OUTSIDE\n").unwrap();
+    let moved = state.path.join("moved-away");
+    std::fs::rename(&root, &moved).unwrap();
+
+    for case in ["a link", "another directory", "a file"] {
+        match case {
+            "a link" => std::os::unix::fs::symlink(&outside, &root).unwrap(),
+            "another directory" => {
+                std::fs::remove_file(&root).unwrap();
+                std::fs::create_dir(&root).unwrap();
+                std::fs::write(root.join("a.txt"), "OUTSIDE\n").unwrap();
+            }
+            _ => {
+                std::fs::remove_dir_all(&root).unwrap();
+                std::fs::write(&root, "OUTSIDE\n").unwrap();
+            }
+        }
+        let status = workspace.checkout_status(&mut policy, "c1");
+        assert!(
+            !status.as_ref().is_ok_and(|listing| {
+                listing
+                    .changed
+                    .iter()
+                    .chain(&listing.removed)
+                    .any(|path| path == "a.txt")
+            }),
+            "{case}: the status listed a name from what stands at the checkout's path"
+        );
+        assert_eq!(status, Err(Declined::CheckoutRoot), "{case}");
+        assert_eq!(
+            workspace
+                .read_checkout_file(&policy, "c1", "a.txt", &names)
+                .unwrap_err(),
+            CheckoutRead::RootChanged,
+            "{case}"
+        );
+        assert_eq!(
+            workspace.checkout_root_as_made("c1"),
+            Err(CheckoutRead::RootChanged),
+            "{case}"
+        );
+        assert_eq!(
+            workspace.session_checkouts().len(),
+            1,
+            "{case}: the checkout left the list"
+        );
+    }
+
+    std::fs::remove_file(&root).unwrap();
+    std::fs::rename(&moved, &root).unwrap();
+    let listed = workspace
+        .checkout_status(&mut policy, "c1")
+        .expect("the directory the session made had no status once it was back");
+    assert_eq!(listed.changed, ["new.txt"]);
+}
+
+/// CHECKOUT-14, CHECKOUT-15. A kept checkout whose directory a program moved away, leaving at its
+/// path a link to a directory outside the workspace, stays listed and is removed by its number.
+/// The link and the checkout's `worktrees` entry go, and the directory the link leads to keeps its
+/// file. Rejects a list that drops such a checkout, which leaves the link and the entry with no
+/// command that removes them, and a removal that follows the link.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn removing_a_checkout_whose_root_is_a_link_removes_the_link_and_not_its_target() {
+    let (scratch, state, workspace) =
+        repository_with_a_state_directory("checkout-root-link-removed", &[("README", "hello\n")]);
+    let mut sink = RecordingSink::new();
+    let policy = checkout_policy(&workspace, &mut sink, &["."], &[]);
+    let made = workspace
+        .checkout_for(&policy, &state.path, d1())
+        .expect("a checkout");
+    made.checkout().unwrap().mark_worked_in();
+    let root = made.root().to_path_buf();
+    let entry = scratch.path.join(".git/worktrees/c1");
+    assert!(
+        entry.is_dir(),
+        "the checkout has no entry, so this is not the case under test"
+    );
+    let outside = state.path.join("outside-the-workspace");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("a.txt"), "OUTSIDE\n").unwrap();
+    let moved = state.path.join("moved-away");
+    std::fs::rename(&root, &moved).unwrap();
+    std::os::unix::fs::symlink(&outside, &root).unwrap();
+
+    let listed: Vec<String> = workspace
+        .session_checkouts()
+        .into_iter()
+        .map(|kept| kept.id)
+        .collect();
+    assert_eq!(listed, ["c1"], "the checkout left the list");
+    let mut trust = policy.file_authority().snapshot();
+    workspace
+        .remove_session_checkout("c1", &mut trust)
+        .expect("a checkout whose root is a link was not removed by its number");
+
+    assert!(
+        std::fs::symlink_metadata(&root).is_err(),
+        "the link was left at the checkout's path"
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.join("a.txt")).ok(),
+        Some("OUTSIDE\n".to_string()),
+        "the removal went through the link"
+    );
+    assert!(!entry.exists(), "the checkout's entry was left");
+    assert!(
+        moved.join("README").is_file(),
+        "the directory moved away was removed"
+    );
+    assert!(workspace.session_checkouts().is_empty());
+}
+
 /// CHECKOUT-13. The status over a session's checkout lists the files a program wrote there, which
 /// no tool recorded, and the ones it deleted apart from the rest, without reading `<checkout>/.git`.
 #[test]
