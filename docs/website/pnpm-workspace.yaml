@@ -41,6 +41,10 @@ overrides:
   "ws@>=7.0.0 <7.5.16": "^7.5.16"
   "websocket-driver@<0.8.3": "^0.8.3"
   "http-proxy-middleware@<2.0.12": "^2.0.12"
+  # svgo and css-select reach css-what 6, which carries GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and
+  # GHSA-9j36-46c5-8qff. 8.1.0 fixes them. It is ESM only and needs Node 20.19.0 or later. Remove
+  # this once they depend on 8.1.0 or later.
+  "css-what@<8.1.0": "^8.1.0"
   # css-select and htmlparser2 reach domutils 2.8.0 and 3.2.2, which carry GHSA-42h4-gpjh-8xhf
   # (excessive CPU use in removeSubsets() on deeply nested or wide documents) and
   # GHSA-67qx-9g9r-35qr (nested feed items multiply media objects). 4.1.0 fixes both.
