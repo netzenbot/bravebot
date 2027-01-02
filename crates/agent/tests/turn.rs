@@ -72845,7 +72845,8 @@ fn a_call_asking_to_wake_after_all_its_delegates_is_not_asked_again_until_the_la
 }
 
 /// A chain of two: the checker waits for the reader, and runs with `met` as what its delegates
-/// have read. Returns every request, the planner's marker being `ASK-CHAIN`. With `hold_second`
+/// have read. Returns every request, the planner's marker being `ASK-CHAIN`, and the conversation
+/// the turn left, which holds the board. With `hold_second`
 /// the second delegate is kept working long enough for a turn that wrongly woke the planner
 /// between the two to be seen doing it.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -72853,7 +72854,7 @@ fn run_a_chain(
     met: bravebot_core::label::Integrity,
     swarm: bool,
     hold_second: bool,
-) -> Vec<String> {
+) -> (Vec<String>, bravebot_agent::Conversation) {
     let scratch = Scratch::new("delegate-chain");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (endpoint, received, kept) = serve_by_marker_in(
@@ -72889,21 +72890,26 @@ fn run_a_chain(
     );
     let mut config = config_for(&endpoint);
     config.swarm = swarm;
-    let outcome = turns::run_cancellable(
+    let mut conversation = bravebot_agent::Conversation::new();
+    let outcome = turn::resume(
         &config,
         &bravebot_net::Egress::new(),
         &workspace,
         &Task::new("ASK-CHAIN").with_delegates_that_have_met(met),
+        &mut conversation,
         &mut bravebot_agent::confirm::ApproveWrites,
         &mut Watched::default(),
         &mut RecordingSink::new(),
         trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
         &bravebot_core::cancel::Cancel::new(),
     )
+    .outcome
     .expect("turn runs");
     assert!(kept.load(Ordering::SeqCst), "the order was not held");
     assert_eq!(outcome.reply_for_display(), "both are in");
-    every_request(&received)
+    (every_request(&received), conversation)
 }
 
 /// DELEGATE-78. An entry naming `after` is started by the driver when that entry's delegate
@@ -72913,7 +72919,8 @@ fn run_a_chain(
 /// Rejects: starting both at once, a turn that wakes the planner at the first end and starts the
 /// second on its next call (four requests), a report spliced in as words whatever its label, a
 /// report labelled `(T,pub)` whatever its delegate read, a dependent that takes the first entry's
-/// kind, and a chain held on the swarm board.
+/// kind, a chain held on the swarm board, and a planner that is given only the last report
+/// because the earlier one went to the entry that waited for it.
 #[test]
 fn an_entry_after_another_starts_at_its_end_with_its_report_and_no_planner_request_between() {
     use bravebot_core::label::Integrity;
@@ -72922,7 +72929,17 @@ fn an_entry_after_another_starts_at_its_end_with_its_report_and_no_planner_reque
         (Integrity::Untrusted, false, false),
         (Integrity::Trusted, true, false),
     ] {
-        let requests = run_a_chain(met, swarm, hold_second);
+        let (requests, conversation) = run_a_chain(met, swarm, hold_second);
+        // The chain is the turn's own state. With `swarm` on as with it off, the board holds no
+        // task and none is stored for the session.
+        assert!(
+            conversation.board().is_empty(),
+            "{met:?} {swarm}: the chain put a task on the board"
+        );
+        assert!(
+            conversation.stored_board().is_empty(),
+            "{met:?} {swarm}: the chain stored a task of the board"
+        );
         let planner: Vec<&String> = requests
             .iter()
             .filter(|body| body.contains("ASK-CHAIN"))
@@ -72948,6 +72965,121 @@ fn an_entry_after_another_starts_at_its_end_with_its_report_and_no_planner_reque
         };
         assert!(later.contains(header), "{met:?} {swarm}: {later}");
         assert_eq!(later.contains("THE-EARLIER-REPORT"), shown, "{met:?}");
+        // The planner is still given every report: the one that started the second entry as well
+        // as the second entry's own, in words where they are trusted and never otherwise.
+        for report in ["THE-EARLIER-REPORT", "THE-LATER-REPORT"] {
+            assert_eq!(
+                planner[2].contains(report),
+                shown,
+                "{met:?} {swarm}: {report} in the planner's last request: {}",
+                planner[2]
+            );
+            assert!(
+                !planner[1].contains(report),
+                "{met:?} {swarm}: {report} reached the planner before the chain ended"
+            );
+        }
+        // The planner is told of each end in the driver's words, whether it is given the report's
+        // words or a reference to them.
+        for ended in [
+            "The reader delegate d1 has finished.",
+            "The checker delegate d2 has finished.",
+        ] {
+            assert!(
+                planner[2].contains(ended),
+                "{met:?} {swarm}: the planner's last request does not say {ended:?}: {}",
+                planner[2]
+            );
+        }
+    }
+}
+
+/// DELEGATE-78. An entry may wait for an entry that itself waits. A chain of three runs to its
+/// end: the driver starts each delegate at the end of the one before it and gives it that one's
+/// report alone, and the planner is asked once, with all three reports.
+///
+/// Rejects: a call that keeps only the entries waiting for one it started, which never starts the
+/// third; a third entry given the first delegate's report; and a turn that asks the planner at the
+/// second end.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_chain_of_three_entries_runs_to_its_end_each_given_the_report_of_the_one_before_it() {
+    let scratch = Scratch::new("delegate-chain-of-three");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received, kept) = serve_by_marker_in(
+        vec![
+            (
+                "ASK-TRIO",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"DO","each":["TRIO-FIRST",{"task":"TRIO-SECOND","after":1},{"task":"TRIO-THIRD","after":2}]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("all three are in"),
+                    reply_with("asked a fourth time"),
+                    reply_with("asked a fifth time"),
+                ],
+            ),
+            ("TRIO-THIRD", vec![reply_with("THE-THIRD-REPORT")]),
+            ("TRIO-SECOND", vec![reply_with("THE-SECOND-REPORT")]),
+            ("TRIO-FIRST", vec![reply_with("THE-FIRST-REPORT")]),
+        ],
+        // The first is held until the planner is waiting, so every later start is the driver's.
+        Order::Staged(&[("TRIO-FIRST", "ASK-TRIO", 2)]),
+    );
+    let outcome = turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-TRIO")
+            .with_delegates_that_have_met(bravebot_core::label::Integrity::Trusted),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    assert!(kept.load(Ordering::SeqCst), "the order was not held");
+    assert_eq!(outcome.reply_for_display(), "all three are in");
+    let requests = every_request(&received);
+    let planner: Vec<&String> = requests
+        .iter()
+        .filter(|body| body.contains("ASK-TRIO"))
+        .collect();
+    assert_eq!(planner.len(), 3, "the planner was asked inside the chain");
+    assert!(
+        planner[1].contains("Entry 2 has not started")
+            && planner[1].contains("Entry 3 has not started"),
+        "{}",
+        planner[1]
+    );
+    for report in ["THE-FIRST-REPORT", "THE-SECOND-REPORT", "THE-THIRD-REPORT"] {
+        assert!(
+            planner[2].contains(report),
+            "{report} is not in the planner's last request: {}",
+            planner[2]
+        );
+    }
+    // Each later delegate ran once, with the report of the delegate its entry named and of no
+    // other.
+    for (task, given, from, withheld) in [
+        ("TRIO-SECOND", "THE-FIRST-REPORT", "d1", "THE-THIRD-REPORT"),
+        ("TRIO-THIRD", "THE-SECOND-REPORT", "d2", "THE-FIRST-REPORT"),
+    ] {
+        let ran: Vec<&String> = requests
+            .iter()
+            .filter(|body| body.contains(task) && !body.contains("ASK-TRIO"))
+            .collect();
+        assert_eq!(ran.len(), 1, "{task} ran {} requests", ran.len());
+        assert!(
+            ran[0].contains(&format!("The report of delegate {from} (label (T,pub))")),
+            "{task}: {}",
+            ran[0]
+        );
+        assert!(ran[0].contains(given), "{task} was not given {given}");
+        assert!(!ran[0].contains(withheld), "{task} was given {withheld}");
     }
 }
 
@@ -74090,6 +74222,498 @@ fn a_waiting_entry_the_ceiling_refuses_with_none_working_is_not_started_and_its_
             "{task} was started"
         );
     }
+}
+
+/// Opens a gate as the planner's second request is built. That is after the turn last looked for
+/// finished delegates and before the request is sent, so a reply held on the gate arrives while
+/// the request is out, however the machine schedules the two.
+struct OpensAtTheSecondRequest {
+    gate: Gate,
+    built: usize,
+}
+
+impl bravebot_agent::report::Reporter for OpensAtTheSecondRequest {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn wants_request_view(&self) -> bool {
+        true
+    }
+
+    fn request_built(&mut self, _view: bravebot_agent::request_view::RequestView) {
+        self.built += 1;
+        if self.built == 2 {
+            self.gate.open();
+        }
+    }
+}
+
+/// DELEGATE-78. A turn that ends in an error while entries wait says in the conversation which
+/// did not start, an entry whose dependency finished as the turn ended included.
+///
+/// The planner's second request is refused by the service, which ends the turn in an error. The
+/// first entry's delegate is answered only once that request has been built, so it is still
+/// working when the turn last looks for finished delegates and finishes while the turn ends.
+///
+/// Rejects: a turn that drops its waiting entries only when it is stopped or reaches a limit,
+/// which leaves a conversation that never says the entries did not start, and one that starts an
+/// entry after the turn has failed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_that_ends_in_an_error_says_which_waiting_entries_did_not_start() {
+    // The first entry's task as its delegate's request holds it. The planner's requests hold the
+    // call's arguments as a string, with each quote escaped once more, so this marker names the
+    // delegate's requests alone and the planner's refused request cannot take the delegate's
+    // reply.
+    const FIRST: &str = r#"say \"ERR-FIRST\""#;
+    let scratch = Scratch::new("delegate-chain-error");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let gate = Gate::default();
+    let (endpoint, received) = serve_by_marker_gated(
+        vec![
+            (
+                "ASK-ERRING-CHAIN",
+                // Built by the helper that escapes the backslashes of its arguments, which the
+                // quoted word in the first entry needs.
+                vec![tool_request_with_usage(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"DO","each":["say \"ERR-FIRST\"",{"task":"ERR-SECOND","after":1},{"task":"ERR-THIRD","after":2}]}"#,
+                    10,
+                    10,
+                )],
+            ),
+            (FIRST, vec![reply_with("THE-EARLIER-REPORT")]),
+        ],
+        FIRST,
+        &gate,
+    );
+    let mut reporter = OpensAtTheSecondRequest {
+        gate: gate.clone(),
+        built: 0,
+    };
+    let mut conversation = bravebot_agent::Conversation::new();
+    let ended = turn::resume(
+        &config_for(&endpoint).with_patience(three_requests_and_no_more()),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-ERRING-CHAIN"),
+        &mut conversation,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome;
+    assert!(
+        matches!(ended, Err(bravebot_agent::TurnError::Chat(_))),
+        "the turn did not end in the error of its refused request"
+    );
+    assert!(
+        reporter.built >= 2,
+        "the planner's second request was never built"
+    );
+    let requests = every_request(&received);
+    assert!(
+        requests
+            .iter()
+            .filter(|body| body.contains("ASK-ERRING-CHAIN"))
+            .all(|body| !body.contains(FIRST)),
+        "a request of the planner holds the marker of the first delegate: {requests:?}"
+    );
+    assert!(
+        requests.iter().any(|body| body.contains(FIRST)),
+        "the first entry's delegate never asked: {requests:?}"
+    );
+    for task in ["ERR-SECOND", "ERR-THIRD"] {
+        assert!(
+            !requests
+                .iter()
+                .any(|body| body.contains(task) && !body.contains("ASK-ERRING-CHAIN")),
+            "{task} was started by a turn that had failed"
+        );
+    }
+    assert!(
+        was_said(
+            &conversation,
+            "Entry 2 of 'each' of your spawn_agent call was not started: the turn ended with an \
+             error. Entry 3, which waits for it, was not started either."
+        ),
+        "the conversation does not say which entries did not start"
+    );
+    assert!(
+        !was_said(&conversation, "which did not finish"),
+        "the first delegate was recorded as not finished, so the entry was not one whose \
+         dependency had finished"
+    );
+}
+
+/// DELEGATE-78, DELEGATE-29, AGENT-11. A waiting entry that a delegate with a token budget of its
+/// own starts later is bounded by what that delegate has left when the entry starts.
+///
+/// The delegate has a budget of 5000 and has reported 4000 when it makes a call of two entries,
+/// the second after the first. Three quarters of the 1000 left is 750, divided between the two
+/// entries that have not started, so the first carries 375. The delegate's next request costs 100
+/// and the first entry's delegate spends 200, which leaves the delegate 700 when the second
+/// starts. Three quarters of that is 525, and the second is the only entry left to start, so it
+/// carries 525.
+///
+/// Rejects: a late start given the share worked out at the call (375), one divided again among
+/// every entry of the call (262), one that does not count what the first entry spent (675), one
+/// given all the delegate has left (700), and one started with no bound.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_waiting_entry_started_by_a_delegate_with_a_budget_carries_a_share_of_what_it_has_left() {
+    let scratch = Scratch::new("delegate-chain-nested-budget");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    // Each run's replies are held until the run that started it has made its request answered
+    // "waiting", so no end is joined into a request that would otherwise end that run early.
+    let (endpoint, received, held) = serve_by_marker_in(
+        vec![
+            (
+                "ASK-BUDGETED-CHAIN",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"BUDGETED-RUN","budget":5000}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                    reply_with("asked a fourth time"),
+                ],
+            ),
+            (
+                "BUDGETED-RUN",
+                vec![
+                    tool_request_with_usage(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"DO","each":["LINK-ONE",{"task":"LINK-TWO","after":1}]}"#,
+                        3000,
+                        1000,
+                    ),
+                    // A stated usage, so what the delegate has spent when the second entry starts
+                    // is a figure the reply gave and not an estimate of its words.
+                    reply_with_usage("waiting", 50, 50),
+                    reply_with("relayed"),
+                    reply_with("asked a fourth time"),
+                ],
+            ),
+            ("LINK-TWO", vec![reply_with_usage("TWO-REPORT", 100, 100)]),
+            ("LINK-ONE", vec![reply_with_usage("ONE-REPORT", 100, 100)]),
+        ],
+        Order::StagedAll(&[
+            ("BUDGETED-RUN", "ASK-BUDGETED-CHAIN", 2),
+            ("LINK-ONE", "BUDGETED-RUN", 2),
+        ]),
+    );
+    let mut sink = RecordingSink::new();
+    turns::run(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-BUDGETED-CHAIN"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+    assert!(
+        held.load(Ordering::SeqCst),
+        "a delegate had ended before the run that started it answered \"waiting\""
+    );
+    let approved: Vec<String> = sink
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed { gate, detail } if *gate == "delegate" => Some(detail.clone()),
+            _ => None,
+        })
+        .collect();
+    for (delegate, tokens) in [("d1 ", 5000), ("d1.1 ", 375), ("d1.2 ", 525)] {
+        assert!(
+            approved.iter().any(|detail| detail.starts_with(delegate)
+                && detail.contains(&format!("rounds and {tokens} tokens"))),
+            "{delegate}was not started with {tokens} tokens: {approved:?}"
+        );
+    }
+    let requests = every_request(&received);
+    let later: Vec<&String> = requests
+        .iter()
+        .filter(|body| body.contains("LINK-TWO") && !body.contains("BUDGETED-RUN"))
+        .collect();
+    assert_eq!(
+        later.len(),
+        1,
+        "the second entry ran {} requests",
+        later.len()
+    );
+    assert!(
+        later[0].contains("The report of delegate d1.1 (label "),
+        "the second entry was not given the first entry's report: {}",
+        later[0]
+    );
+}
+
+/// DELEGATE-78, AGENT-5, CHECKOUT-23. A waiting entry's checkout is made when the entry starts, so
+/// it holds what was written to the working directory while the entry waited, and the notice of
+/// the start tells the planner what the checkout holds.
+///
+/// The call asks for checkouts with the working directory's changes. The planner writes `late.txt`
+/// after the call, while the first entry's delegate is still working, and the second entry starts
+/// only when that delegate ends.
+///
+/// Rejects: a checkout made for every entry when the call is made, which holds no `late.txt`; a
+/// late start in the working directory; and a notice of a late start that leaves out what the
+/// call's own answer says of a checkout.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_waiting_entrys_checkout_is_made_when_it_starts_and_the_notice_says_what_it_holds() {
+    let scratch = Scratch::new("delegate-chain-checkout");
+    let home = Scratch::new("delegate-chain-checkout-home");
+    let committed = [("README", "committed\n")];
+    repository::commit_files(&scratch.path, &committed, "first");
+    repository::check_out(&scratch.path, &committed);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received, kept) = serve_by_marker_in(
+        vec![
+            (
+                "ASK-CARRYING-CHAIN",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"worker","task":"DO","isolation":"checkout_with_changes","each":["CARRY-FIRST",{"task":"CARRY-SECOND","after":1}]}"#,
+                    ),
+                    tool_request(
+                        "write_file",
+                        r#"{"path":"late.txt","contents":"written while it waited"}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("both are in"),
+                    reply_with("asked a fifth time"),
+                ],
+            ),
+            (
+                "CARRY-SECOND",
+                vec![
+                    tool_request(
+                        "write_file",
+                        r#"{"path":"second.txt","contents":"from the second"}"#,
+                    ),
+                    reply_with("THE-LATER-REPORT"),
+                ],
+            ),
+            ("CARRY-FIRST", vec![reply_with("THE-EARLIER-REPORT")]),
+        ],
+        // The first is held until the planner has written the file and is waiting.
+        Order::Staged(&[("CARRY-FIRST", "ASK-CARRYING-CHAIN", 3)]),
+    );
+    let (asked, _) = run_in_a_repository(
+        &workspace,
+        &home.path,
+        &endpoint,
+        &received,
+        "ASK-CARRYING-CHAIN",
+    );
+    assert!(kept.load(Ordering::SeqCst), "the order was not held");
+
+    // The second entry's delegate wrote in its checkout, so that checkout is kept, and the first
+    // wrote nothing, so its checkout is gone.
+    let made = checkouts_under(&home.path);
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert_eq!(
+        std::fs::read_to_string(made[0].join("second.txt")).expect("written in the checkout"),
+        "from the second"
+    );
+    assert_eq!(
+        std::fs::read_to_string(made[0].join("late.txt"))
+            .expect("the checkout holds what was written while the entry waited"),
+        "written while it waited"
+    );
+    assert!(
+        !scratch.path.join("second.txt").exists(),
+        "the second entry's delegate wrote in the working directory"
+    );
+
+    let last = asked
+        .iter()
+        .rfind(|body| body.contains("ASK-CARRYING-CHAIN"))
+        .expect("a request of the planner");
+    let at = last
+        .find("Entry 2 of 'each' of your spawn_agent call has started: the worker delegate d2.")
+        .unwrap_or_else(|| panic!("the planner was not told of the late start: {last}"));
+    let (before, notice) = last.split_at(at);
+    assert!(
+        before.contains("Nothing was carried in."),
+        "the first entry's checkout was not made at the call: {before}"
+    );
+    for said in [
+        "It works in a checkout of commit ",
+        "which is not your working directory. The driver tried to carry your working \
+         directory's uncommitted changes into it as they were when it was made.",
+        "Carried in: `late.txt`.",
+    ] {
+        assert!(
+            notice.contains(said),
+            "the notice does not say {said:?}: {notice}"
+        );
+    }
+    assert!(
+        asked.iter().any(|body| body.contains("CARRY-SECOND")
+            && !body.contains("ASK-CARRYING-CHAIN")
+            && body.contains("Carried in: `late.txt`.")),
+        "the second entry's delegate was not told what its checkout holds"
+    );
+}
+
+/// DELEGATE-78, AGENT-5, CHECKOUT-5. A waiting entry's checkout is made from the last commit the
+/// working directory has when the entry starts, so it holds what the delegate it waited for
+/// committed there and not what that delegate left uncommitted.
+///
+/// The first entry's delegate works in the working directory. It writes `left.txt` and
+/// `committed.txt` and commits the second with git. The second entry's definition asks for a
+/// checkout, and a definition's checkout carries no uncommitted change (CHECKOUT-23).
+///
+/// Rejects: a checkout made for every entry when the call is made, or from a commit read then,
+/// which holds no `committed.txt`; and a late checkout given the working directory's uncommitted
+/// changes where no call asked for them, which holds `left.txt`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+fn a_waiting_entrys_checkout_holds_what_the_delegate_it_waited_for_committed() {
+    let scratch = Scratch::new("delegate-chain-committed");
+    let home = Scratch::new("delegate-chain-committed-home");
+    let committed = [("README", "committed\n")];
+    repository::commit_files(&scratch.path, &committed, "first");
+    repository::check_out(&scratch.path, &committed);
+    let head = || {
+        std::fs::read_to_string(scratch.path.join(".git/refs/heads/main"))
+            .expect("the branch")
+            .trim()
+            .to_string()
+    };
+    let at_the_call = head();
+    define(
+        &home,
+        "builder",
+        "kind: worker\nisolation: checkout\n",
+        "BUILD-IN-A-CHECKOUT",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ASK-COMMITTING-CHAIN",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"DO","each":["COMMIT-FIRST",{"task":"BUILD-SECOND","kind":"builder","after":1}]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("both are in"),
+                reply_with("asked a fourth time"),
+            ],
+        ),
+        (
+            "BUILD-SECOND",
+            vec![
+                tool_request(
+                    "write_file",
+                    r#"{"path":"second.txt","contents":"from the second"}"#,
+                ),
+                reply_with("THE-LATER-REPORT"),
+            ],
+        ),
+        (
+            "COMMIT-FIRST",
+            vec![
+                tool_request(
+                    "write_file",
+                    r#"{"path":"left.txt","contents":"left uncommitted"}"#,
+                ),
+                tool_request(
+                    "write_file",
+                    r#"{"path":"committed.txt","contents":"committed by the first"}"#,
+                ),
+                tool_request("run", r#"{"command":"git add committed.txt"}"#),
+                // The identity, signing and hooks are given on the line, so the commit does not
+                // depend on the git configuration of the machine the test runs on.
+                tool_request(
+                    "run",
+                    r#"{"command":"git -c user.name=first -c user.email=first@example.com -c commit.gpgsign=false -c core.hooksPath=.git/no-hooks commit -q -m second"}"#,
+                ),
+                reply_with("THE-EARLIER-REPORT"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("ASK-COMMITTING-CHAIN").with_home(Some(home.path.clone())),
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).approving_writes(),
+        &mut RecordingSink::new(),
+        trust,
+    )
+    .expect("turn runs");
+    let asked = every_request(&received);
+
+    let when_it_started = head();
+    assert_ne!(
+        when_it_started, at_the_call,
+        "the first entry's delegate committed nothing"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("left.txt"))
+            .expect("written in the working directory"),
+        "left uncommitted"
+    );
+
+    // The second entry's delegate wrote in its checkout, so that checkout is kept.
+    let made = checkouts_under(&home.path);
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert_eq!(
+        std::fs::read_to_string(made[0].join("second.txt")).expect("written in the checkout"),
+        "from the second"
+    );
+    assert_eq!(
+        std::fs::read_to_string(made[0].join("committed.txt"))
+            .expect("the checkout holds what the first entry's delegate committed"),
+        "committed by the first"
+    );
+    assert!(
+        !made[0].join("left.txt").exists(),
+        "the checkout holds a change nobody committed and no call carried"
+    );
+    assert!(
+        !scratch.path.join("second.txt").exists(),
+        "the second entry's delegate wrote in the working directory"
+    );
+
+    let last = asked
+        .iter()
+        .rfind(|body| body.contains("ASK-COMMITTING-CHAIN"))
+        .expect("a request of the planner");
+    let (_, notice) = last
+        .split_once("Entry 2 of 'each' of your spawn_agent call has started: ")
+        .unwrap_or_else(|| panic!("the planner was not told of the late start: {last}"));
+    let (_, named) = notice
+        .split_once("It works in a checkout of commit ")
+        .unwrap_or_else(|| panic!("the notice names no commit: {notice}"));
+    let commit: String = named.chars().take_while(char::is_ascii_hexdigit).collect();
+    assert!(
+        commit.len() >= 7 && when_it_started.starts_with(&commit),
+        "the notice names commit {commit:?}, and the last commit when the entry started is \
+         {when_it_started}"
+    );
+    assert!(
+        named.contains("which has no changes that are not committed"),
+        "the notice does not say the checkout holds no uncommitted change: {notice}"
+    );
 }
 
 /// DELEGATE-17 and AGENT-3: the planner's requests for a batch whose call asked to be woken after

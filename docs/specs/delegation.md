@@ -59,7 +59,7 @@ lands.
 | | |
 |---|---|
 | Tools | its parent's list, as built when the delegate was spawned ([DELEGATE-35](#DELEGATE-35)); what it may call is what its capabilities reach, and a way to delegate only above the bottom of the tree. A call outside that is refused at dispatch |
-| Memory | none of its parent's exchange: it begins with the task it was given and the references it was handed ([DELEGATE-79](#DELEGATE-79)), and, where its definition keeps a memory, with where that memory is, which it reads itself ([MEMORY-4](definition-memory.md#MEMORY-4)) |
+| Memory | none of its parent's exchange: it begins with the task it was given, the references it was handed ([DELEGATE-79](#DELEGATE-79)) and, where it is an entry of a call that waited for another, the report of the delegate it waited for ([DELEGATE-78](#DELEGATE-78)), and, where its definition keeps a memory, with where that memory is, which it reads itself ([MEMORY-4](definition-memory.md#MEMORY-4)) |
 | Conversation | a loop of its own, bounded; one request with no tools and no servers where its definition declares an answer shape ([DELEGATE-66](#DELEGATE-66)) |
 | Reads | whatever its capabilities and the paths a person vouched for allow |
 | Writes | files, each shown to a person first, and slots in a quarantine of its own |
@@ -1184,6 +1184,12 @@ the ones that asked for tool calls, so a planner answering a wake with a line na
 outstanding spends none of them ([TURN-14](turns.md#TURN-14)). Each of those lines stays in the
 transcript, including one that repeats the line before it.
 
+A call may hold entries that wait for another entry of it ([DELEGATE-78](#DELEGATE-78)). An end
+that starts a waiting entry is not counted toward its call's `wake_after`, and an entry that has
+not started counts among the call's delegates that have not ended. Where a call has no entry left
+to start and no delegate still working, the planner is woken although the ends counted may be fewer
+than its `wake_after`. The turn does not end while an entry waits to be started.
+
 Answering is how a planner waits when a delegate is all that is left, so the result of
 `spawn_agent` and the refusal `job_output` gives for a delegate's number both say so: end the round
 with one line naming what is outstanding, and the turn waits and asks again. The answer given
@@ -1219,6 +1225,8 @@ front of them for a turn they were told had finished.
 `verified-by: bravebot_agent::turn::a_call_asking_to_wake_after_two_of_three_is_asked_again_at_the_second_end_and_not_the_first`
 `verified-by: bravebot_agent::turn::a_wait_for_all_of_a_calls_delegates_is_not_a_round_against_the_rounds_limit`
 `verified-by: bravebot_agent::turn::a_turn_out_of_tool_calls_waits_for_a_whole_batch_and_is_not_asked_again`
+`verified-by: bravebot_agent::turn::an_end_that_released_an_entry_does_not_count_towards_wake_after`
+`verified-by: bravebot_agent::turn::an_entry_after_another_starts_at_its_end_with_its_report_and_no_planner_request_between`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_start_message_says_when_the_planner_is_asked_again_from_the_calls_count`
 `verified-by: bravebot_agent::turn::a_typed_line_wakes_a_turn_waiting_for_all_of_a_calls_delegates`
 `verified-by: bravebot_agent::turn::a_call_waiting_for_all_of_its_delegates_counts_each_end_whatever_its_label`
@@ -2461,7 +2469,12 @@ crosses ([DELEGATE-9](#DELEGATE-9)): its conversation, its files and its referen
 The delegate writes one report when it ends, as any delegate does ([DELEGATE-8](#DELEGATE-8)). The
 driver stores that report on the board against the task, with its label.
 
+A delegate started for an entry of `each` that waited for another is given the report of the entry
+it waited for in the same way, after its task and with its label, and no board holds that report
+([DELEGATE-78](#DELEGATE-78)).
+
 `verified-by: bravebot_agent::team_board::a_dependent_task_starts_after_its_dependency_with_its_report_under_the_label_it_was_given`
+`verified-by: bravebot_agent::turn::an_entry_after_another_starts_at_its_end_with_its_report_and_no_planner_request_between`
 
 <a id="DELEGATE-41"></a>
 ### DELEGATE-41: the board is saved in the session record and restored when the session is resumed
@@ -4134,6 +4147,7 @@ the two share stops without handing anything back, the trail records that no rev
 `verified-by: bravebot_agent::turn::a_board_task_whose_checker_is_refused_says_so`
 `verified-by: bravebot_agent::turn::a_stopped_delegate_and_a_lost_one_are_each_recorded_as_what_they_were`
 `verified-by: bravebot_core::policy::an_untrusted_run_is_approved_no_reviewer`
+`verified-by: bravebot_agent::turn::a_fan_out_of_validated_builders_fires_the_checkout_hook_for_each_checkout`
 
 ## Waiting entries and handed references
 
@@ -4198,7 +4212,6 @@ read a report and make the next call, and copies the report into that call's wor
 `verified-by: bravebot_agent::turn::an_entry_after_a_delegate_that_did_not_finish_is_not_started_and_the_planner_is_told`
 `verified-by: bravebot_agent::turn::a_waiting_entry_the_ceiling_refuses_starts_when_a_place_frees`
 `verified-by: bravebot_agent::turn::a_waiting_entry_the_ceiling_refuses_with_none_working_is_not_started_and_its_run_is_told`
-`verified-by: bravebot_agent::turn::a_fan_out_of_validated_builders_fires_the_checkout_hook_for_each_checkout`
 `verified-by: bravebot_agent::turn::an_entry_started_later_tells_the_planner_its_number_and_what_it_was_started_without`
 `verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_once_the_run_has_reached_its_limit`
 `verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_with_too_little_of_the_time_limit_left`
@@ -4209,6 +4222,12 @@ read a report and make the next call, and copies the report into that call's wor
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_call_with_a_waiting_entry_says_when_the_planner_is_asked_again_from_its_count`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_waiting_entry_is_not_started_or_checked_out_and_keeps_its_share`
+`verified-by: bravebot_agent::turn::a_chain_of_three_entries_runs_to_its_end_each_given_the_report_of_the_one_before_it`
+`verified-by: bravebot_agent::turn::a_turn_that_ends_in_an_error_says_which_waiting_entries_did_not_start`
+`verified-by: bravebot_agent::turn::a_waiting_entry_started_by_a_delegate_with_a_budget_carries_a_share_of_what_it_has_left`
+`verified-by: bravebot_agent::turn::a_waiting_entrys_checkout_is_made_when_it_starts_and_the_notice_says_what_it_holds`
+`verified-by: bravebot_agent::turn::a_waiting_entrys_checkout_holds_what_the_delegate_it_waited_for_committed`
+`verified-by: by-construction (a call's waiting entries are a chain::Shared, an Rc<RefCell<Call>> in crates/agent/src/chain.rs that derives no Serialize. Only the State of one turn, in its chains field, and the Batch of each delegate of the call hold it, both in crates/agent/src/turn.rs, and the State is made when a turn starts. The Conversation in crates/agent/src/conversation.rs, which a session record is written from, names neither, so a record holds no waiting entry and a resume has none to restore)`
 
 <a id="DELEGATE-79"></a>
 ### DELEGATE-79: a delegate holds the references its parent handed it, under names of its own, and is not told where they came from

@@ -196,8 +196,12 @@ and is made before any delegate starts, so a call with one bad entry starts none
 is read for every entry before the first delegate starts, and every checkout needed by an entry
 that starts with the call is made before any does.
 The checkouts of the entries that start with the call are made then in the order of the entries,
-and a waiting entry's checkout is made when it starts, so it holds what was written while the
-entry waited. The reader, already-in-a-checkout and read-only-sandbox rules are read for every
+and a waiting entry's checkout is made when it starts, so it holds what was committed while the
+entry waited, and what the call carries. What it holds is what a checkout made at that moment holds:
+the last commit the working directory has then ([CHECKOUT-5](../checkouts.md#CHECKOUT-5)), and the
+working directory's uncommitted changes only where the call carries them
+([CHECKOUT-23](../checkouts.md#CHECKOUT-23)).
+The reader, already-in-a-checkout and read-only-sandbox rules are read for every
 entry before the first delegate starts, so a reader entry under the call's `isolation`, or an entry
 whose definition asks for a checkout where the planner already works in one or the sandbox is
 read-only, is refused naming the entry and starts none, however many entries came before it.
@@ -251,6 +255,8 @@ field turning one sentence into an unbounded number of runs at once is worth a b
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_effort_schema_matches_the_calls`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_waiting_entry_is_not_started_or_checked_out_and_keeps_its_share`
+`verified-by: bravebot_agent::turn::a_waiting_entrys_checkout_is_made_when_it_starts_and_the_notice_says_what_it_holds`
+`verified-by: bravebot_agent::turn::a_waiting_entrys_checkout_holds_what_the_delegate_it_waited_for_committed`
 `verified-by: bravebot_agent::turn::a_command_approved_always_in_one_delegate_stays_out_of_a_sibling`
 `verified-by: bravebot_core::policy::what_a_person_vouched_for_running_inside_a_delegate_is_kept`
 `verified-by: bravebot_core::policy::a_delegate_that_answered_nothing_takes_nothing_away`
@@ -539,6 +545,7 @@ can spend sixteen million.
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_call_with_a_waiting_entry_is_told_the_budgets_of_the_entries_started_now`
 `verified-by: bravebot_agent::turn::an_entry_started_later_tells_the_planner_its_budget`
+`verified-by: bravebot_agent::turn::a_waiting_entry_started_by_a_delegate_with_a_budget_carries_a_share_of_what_it_has_left`
 
 <a id="AGENT-12"></a>
 ### AGENT-12: `goal` sets the condition each delegate is judged against, and is read only after the integrity gate
