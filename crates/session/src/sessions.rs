@@ -11453,6 +11453,7 @@ mod tests {
     /// Rejects: a writer that leaves this kind out of the file, one that files it under another
     /// turn, one that keeps only the latest record of a dependency or rewrites the earlier one,
     /// and a reader that drops the kind from the trail of a resumed session.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     #[test]
     fn a_dependency_record_is_added_to_the_audit_file_and_a_later_one_leaves_it_as_it_was() {
         use bravebot_core::board::{Progress, Status};

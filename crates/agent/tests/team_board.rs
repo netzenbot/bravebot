@@ -597,6 +597,10 @@ fn decided(
 ///
 /// Rejects: a start rule, a status or a retry choice that reads a dependency record, whether from
 /// the board's own list of them or from what a sink kept.
+#[expect(
+    clippy::items_after_statements,
+    reason = "the helper runs the script the lines above it set up"
+)]
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_dependency_records_a_sink_keeps_or_draws_decide_no_start_status_or_retry() {
