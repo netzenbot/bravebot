@@ -11444,6 +11444,96 @@ mod tests {
         assert!(!audit_after.contains_key(&2));
     }
 
+    /// DELEGATE-73, TRACE-4. A dependency record a turn's trail holds is in the session's audit
+    /// file once the turn is written, under that turn and with the driver named as its source. A
+    /// later turn in which the same dependency ends again adds its record after the earlier one,
+    /// which stays byte for byte as it was. A resumed session reads both back as the lines the
+    /// turns showed.
+    ///
+    /// Rejects: a writer that leaves this kind out of the file, one that files it under another
+    /// turn, one that keeps only the latest record of a dependency or rewrites the earlier one,
+    /// and a reader that drops the kind from the trail of a resumed session.
+    #[test]
+    fn a_dependency_record_is_added_to_the_audit_file_and_a_later_one_leaves_it_as_it_was() {
+        use bravebot_core::board::{Progress, Status};
+        use bravebot_core::event::{Event, Sink as _};
+
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-audit-dependency-progress");
+        let handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        let ended = |status, attempt| {
+            Event::DependencyProgress(Progress {
+                dependent: "second".to_string(),
+                dependency: "first".to_string(),
+                status,
+                attempt,
+            })
+        };
+        let stored = |status: &str, attempt: u32| {
+            serde_json::json!({
+                "kind": "dependency_progress",
+                "source": "driver",
+                "informational": true,
+                "dependent": "second",
+                "dependency": "first",
+                "status": status,
+                "attempt": attempt,
+                "refusal": false,
+            })
+        };
+        let file = project_directory(&root)
+            .expect("the directory of the project's sessions")
+            .join(format!("{}.audit.jsonl", handle.id()));
+        let lines = |text: &str| -> Vec<serde_json::Value> {
+            text.lines()
+                .map(|line| serde_json::from_str(line).expect("a line of JSON"))
+                .collect()
+        };
+
+        let mut first_turn = crate::audit::Trail::new();
+        first_turn.emit(Event::GatePassed {
+            gate: "team_board",
+            detail: "started a delegate".to_string(),
+        });
+        first_turn.emit(ended(Status::Failed, 1));
+        handle.append_audit(3, first_turn.events());
+
+        let after_first = std::fs::read_to_string(&file).expect("the audit file");
+        let written = lines(&after_first);
+        assert_eq!(written.len(), 2, "{written:?}");
+        assert_eq!(written[1]["turn"], 3);
+        assert_eq!(written[1]["event"], stored("failed", 1));
+
+        let mut retry_turn = crate::audit::Trail::new();
+        retry_turn.emit(ended(Status::Finished, 2));
+        handle.append_audit(4, retry_turn.events());
+
+        let after_retry = std::fs::read_to_string(&file).expect("the audit file");
+        let added = after_retry
+            .strip_prefix(after_first.as_str())
+            .expect("the records of the earlier turn are as they were");
+        let added = lines(added);
+        assert_eq!(added.len(), 1, "{added:?}");
+        assert_eq!(added[0]["turn"], 4);
+        assert_eq!(added[0]["event"], stored("finished", 2));
+
+        let read = audit_of(&root, handle.id());
+        assert_eq!(read.keys().copied().collect::<Vec<_>>(), [3, 4]);
+        assert_eq!(read[&3], first_turn.lines());
+        assert_eq!(read[&4], retry_turn.lines());
+        let shown = |status: &str, attempt: u32| crate::audit::TrailLine {
+            text: format!(
+                "dependency progress (informational): 'second' depends on 'first', which is \
+                 {status} (attempt {attempt})"
+            ),
+            blocked: false,
+        };
+        assert_eq!(read[&3][1], shown("failed", 1));
+        assert_eq!(read[&4], [shown("finished", 2)]);
+    }
+
     /// A rewind past a session's only turn leaves a conversation nobody can resume into anything,
     /// so the record goes rather than standing in the list as a row with nothing behind it.
     #[test]

@@ -1726,6 +1726,94 @@ mod tests {
         );
     }
 
+    /// DELEGATE-73. A task that is started again after a retry and ends again gives a new record
+    /// holding the attempt that ended. A retry gives none.
+    ///
+    /// Rejects: a retry that sets the attempt back, so every end reads as the first, a start
+    /// after a retry that is not counted, and an end after a retry that gives no record.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_retried_task_that_ends_again_gives_a_new_record_with_the_next_attempt() {
+        let mut board = Board::declare(vec![task("a", &[]), task("b", &["a"])]).expect("a board");
+        let settled = |status, attempt| Progress {
+            dependent: "b".to_string(),
+            dependency: "a".to_string(),
+            status,
+            attempt,
+        };
+        let retried = |board: &mut Board| {
+            let retry = board.snapshot().retries().next().expect("a is offered");
+            assert!(board.retry(&retry));
+        };
+        board.started(0, delegate(1));
+        assert_eq!(board.failed(delegate(1)), [settled(Status::Failed, 1)]);
+        retried(&mut board);
+        assert_eq!(board.failed(delegate(1)), [], "a retry ends nothing");
+        board.started(0, delegate(2));
+        assert_eq!(board.stopped(delegate(2)), [settled(Status::Stopped, 2)]);
+        retried(&mut board);
+        board.started(0, delegate(3));
+        assert_eq!(
+            board.finished(delegate(3), done()),
+            [settled(Status::Finished, 3)]
+        );
+    }
+
+    /// DELEGATE-73. A board restored from a session record gives no record for a task that ended
+    /// before the record was written, whichever way it ended. A restored task that is retried
+    /// counts its attempts on from the one the record holds.
+    ///
+    /// Rejects: a restore that puts an ended task back to `waiting`, so the driver ends it again
+    /// and records it a second time, and a restore that drops the attempt, so the first end after
+    /// a resume reads as attempt one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_restored_board_gives_no_record_for_a_task_that_had_ended() {
+        let mut board = Board::declare(vec![
+            task("a", &[]),
+            task("b", &["a"]),
+            task("c", &[]),
+            task("d", &["c"]),
+            task("e", &[]),
+            task("f", &["e"]),
+        ])
+        .expect("a board");
+        board.started(0, delegate(1));
+        board.failed(delegate(1));
+        board.started(2, delegate(2));
+        board.finished(delegate(2), done());
+        board.started(4, delegate(3));
+        board.stopped(delegate(3));
+
+        let mut restored = Board::restored(board.rows());
+        for n in 1..=3 {
+            assert_eq!(restored.finished(delegate(n), done()), [], "delegate {n}");
+            assert_eq!(restored.failed(delegate(n)), [], "delegate {n}");
+            assert_eq!(restored.stopped(delegate(n)), [], "delegate {n}");
+        }
+        for ended in [0, 2, 4] {
+            assert_eq!(restored.refused(ended), [], "task {ended} had ended");
+        }
+        assert_eq!(restored.ready(), [3], "only d waits for a finished task");
+
+        let retry = restored
+            .snapshot()
+            .retries()
+            .find(|retry| retry.id() == "a")
+            .expect("a is offered");
+        assert!(restored.retry(&retry));
+        restored.started(0, delegate(4));
+        assert_eq!(
+            restored.failed(delegate(4)),
+            [Progress {
+                dependent: "b".to_string(),
+                dependency: "a".to_string(),
+                status: Status::Failed,
+                attempt: 2,
+            }]
+        );
+    }
+
     /// A report that claims everything is done starts nothing. Rejects a start rule that reads the
     /// report, the title or the instruction, or one that starts a task whose dependency has not
     /// been set to `finished` by the driver.

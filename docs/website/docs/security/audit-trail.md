@@ -268,7 +268,8 @@ removed, is recorded as well.
 With [`swarm`](../customize/configuration.md#swarm) on, a task of a board that others depend on gets
 a `dependency_progress` line for each of them when it ends: the two task ids, whether it `finished`,
 `failed` or `stopped`, and which attempt that was, `0` where its delegate could not be started. The
-driver writes it from what it observed, and it holds nothing a delegate reported. It changes nothing:
+driver writes it from what it observed, and it holds nothing a delegate reported. The line also holds
+`source`, which is always `driver`, and `informational`, which is always `true`. It changes nothing:
 which task starts is decided by the board.
 
 Where a `run` line or a background command leaves files added, removed or changed, a

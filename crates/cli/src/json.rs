@@ -890,6 +890,31 @@ mod tests {
         );
     }
 
+    /// DELEGATE-73. `--trace` writes a settled dependency the moment it is recorded, as one line
+    /// that names the two tasks, the status and the attempt and says the record is informational.
+    ///
+    /// Rejects: a live trace that leaves the kind out, a line without the status or the attempt,
+    /// a line that does not say the record is informational, and a record counted as a refusal.
+    #[test]
+    fn a_settled_dependency_is_traced_as_one_informational_line() {
+        let out = Shared::default();
+        let mut sink = Streaming::new(None).with_live_trace(Stream::new(out.clone()));
+
+        sink.emit(Event::DependencyProgress(Progress {
+            dependent: "test".to_string(),
+            dependency: "build".to_string(),
+            status: bravebot_core::board::Status::Failed,
+            attempt: 2,
+        }));
+
+        assert_eq!(
+            out.written(),
+            "audit trail\n  depend  test depends on build: failed at attempt 2 (informational)\n"
+        );
+        assert_eq!(sink.recorded().blocked().count(), 0);
+        assert_eq!(sink.recorded().events().len(), 1);
+    }
+
     /// `--trace` writes a decision the moment the gate takes it, in the words the trail printed
     /// whole uses, and a stderr nobody reads does not stop the run.
     #[test]

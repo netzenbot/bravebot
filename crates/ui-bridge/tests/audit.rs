@@ -173,6 +173,43 @@ fn the_live_audit_event_draws_each_changed_path_by_printable() {
     );
 }
 
+/// TRACE-11, DELEGATE-73: the window draws a dependency record from the words sent beside it and
+/// from no field of the record, so the two ids and the status each need words. A board accepts an
+/// id only as ASCII letters, digits, `.`, `_` and `-`, so the ids here are ones no board gives.
+///
+/// Rejects a bridge that sends words only for the records whose text a checkout chooses, which
+/// leaves the window with no id and no status to draw, and one that sends the ids as they are.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_live_audit_event_draws_the_ids_and_the_status_of_a_dependency_record() {
+    let (mut sink, events) = harness();
+
+    sink.emit(Decision::DependencyProgress(
+        bravebot_core::board::Progress {
+            dependent: "te\u{1b}st".to_string(),
+            dependency: "bu\nild\u{202e}".to_string(),
+            status: bravebot_core::board::Status::Failed,
+            attempt: 2,
+        },
+    ));
+
+    let events = events.lock().expect("not poisoned");
+    let sent: Vec<&Event> = events.iter().filter(|e| e.name == "audit").collect();
+    assert_eq!(sent.len(), 1);
+    let pictured = &sent[0].data["pictured"];
+    assert_eq!(pictured["dependent"].as_str(), Some("te\u{241b}st"));
+    assert_eq!(
+        pictured["dependency"].as_str(),
+        Some("bu\u{240a}ild\u{2039}U+202E\u{203a}")
+    );
+    assert_eq!(pictured["status"].as_str(), Some("failed"));
+    assert_eq!(
+        sent[0].data["event"]["dependent"].as_str(),
+        Some("te\u{1b}st"),
+        "the recorded event was changed, and the audit file holds it as it was"
+    );
+}
+
 /// TRACE-11: a bidirectional control is not a control character, so picturing control characters
 /// alone leaves it in the words, and the window would reorder the sentence around it. The bridge
 /// writes it out as `‹U+202E›`, as the terminal's trail does.

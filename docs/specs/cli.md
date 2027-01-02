@@ -768,8 +768,8 @@ given a different meaning, so a caller reading the fields it knows keeps working
 
 `dependency_progress` is another: an array of the dependency records of
 [DELEGATE-73](delegation.md#DELEGATE-73), in the order the driver wrote them, each holding
-`dependent`, `dependency`, `status`, `attempt` and `source`. A run with no such record gives an
-empty array.
+`dependent`, `dependency`, `status`, `attempt`, `source` and `informational`, which is always
+`true`. A run with no such record gives an empty array.
 
 `delegates` is another: the number of delegates the run started, its delegates' own delegates
 included, as the driver counted them when it started each one. One `spawn_agent` call can start
@@ -1889,8 +1889,8 @@ line, to stdout as each of these happens, in the order they happen:
 - a gate refuses something: `event` is `refusal`, with `gate`, `principle` and `reason` as CLI-12
   gives them for each entry of `refusals`;
 - a task another depends on ends: `event` is `dependency_progress`, with `dependent`,
-  `dependency`, `status`, `attempt` and `source` as CLI-12 gives them for each entry of
-  `dependency_progress`;
+  `dependency`, `status`, `attempt`, `source` and `informational` as CLI-12 gives them for each
+  entry of `dependency_progress`;
 - the run's cumulative token usage changes, which is when a model request finishes: `event` is
   `usage`, with `tokens` holding the counts CLI-12 gives under that name. A report that leaves the
   counts as they were is not an event. The event of a finished model request also holds `request`,

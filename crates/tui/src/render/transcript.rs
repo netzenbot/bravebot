@@ -3268,6 +3268,36 @@ mod tests {
         );
     }
 
+    /// TRACE-11, DELEGATE-73: the line of a settled dependency, in the words
+    /// [`bravebot_session::audit::as_line`] gives it, is drawn like every other line of the trail.
+    /// A board accepts an id only as ASCII letters, digits, `.`, `_` and `-`, so the ids here are
+    /// ones no board gives: the line is held to the rule whatever a record holds.
+    ///
+    /// Rejects a `trail_line` that draws only the lines whose text a checkout chooses.
+    #[test]
+    fn the_trail_a_person_opens_draws_a_settled_dependencys_ids_as_pictures() {
+        let recorded = bravebot_session::audit::as_line(
+            &bravebot_core::event::Event::DependencyProgress(bravebot_core::board::Progress {
+                dependent: "te\u{1b}]0;T\u{7}st".to_string(),
+                dependency: "bu\nild\u{202e}".to_string(),
+                status: bravebot_core::board::Status::Stopped,
+                attempt: 1,
+            }),
+            None,
+        );
+        assert!(!recorded.blocked, "a dependency record is not a refusal");
+        let drawn = trail_line(&recorded);
+        let text: String = drawn.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(
+            text.ends_with(
+                "dependency progress (informational): 'te\u{241b}]0;T\u{2407}st' depends on \
+                 'bu\u{240a}ild\u{2039}U+202E\u{203a}', which is stopped (attempt 1)"
+            ),
+            "the record is not drawn as pictures: {text:?}"
+        );
+        assert!(!text.chars().any(char::is_control), "{text:?}");
+    }
+
     /// The rows of a reply as text, each with the ink of its first span after the lead.
     fn reply_rows(text: &str, width: u16, references: bool) -> Vec<(String, Option<Style>)> {
         assistant_lines(text, width, Marks::references(references))

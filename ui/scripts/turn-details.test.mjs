@@ -84,10 +84,16 @@ test('structured decisions explain refusals without interpreting arbitrary prose
   for (const kind of ['gate_passed', 'gate_blocked', 'observed', 'slot_written', 'slot_deferred', 'declassified', 'action_field', 'dependency_progress', 'changed_paths']) assert.notEqual(auditDescription({ kind }).title, 'Audit event')
 })
 
-test('a dependency record is named informational and is not drawn as a refusal', () => {
-  const record = { kind: 'dependency_progress', source: 'driver', informational: true, dependent: 'test', dependency: 'build', status: 'failed', attempt: 2, refusal: false }
+test('a dependency record is named informational, is not drawn as a refusal, and is drawn from the words the bridge pictured', () => {
+  // Each text field differs from the words sent for it, so a field drawn from the record shows.
+  const record = { kind: 'dependency_progress', source: 'driver', informational: true, dependent: 'te\u001bst', dependency: 'bu\u0007ild', status: 'fail\u001bed', attempt: 2, refusal: false }
+  const pictured = { kind: 'dependency_progress', source: 'driver', dependent: 'te\u241bst', dependency: 'bu\u2407ild', status: 'fail\u241bed' }
   assert.equal(isRefusal(record), false)
-  assert.deepEqual(auditDescription(record), { title: 'Dependency progress (informational)', detail: 'test depends on build · failed · attempt 2' })
+  assert.deepEqual(auditDescription(record, pictured), { title: 'Dependency progress (informational)', detail: 'te\u241bst depends on bu\u2407ild · fail\u241bed · attempt 2' })
+  // No words from the bridge, so no id and no status is drawn. The attempt is a number.
+  assert.deepEqual(auditDescription(record), { title: 'Dependency progress (informational)', detail: 'attempt 2' })
+  // Words for one id only do not make the sentence.
+  assert.equal(auditDescription(record, { dependent: 'test', status: 'failed' }).detail, 'failed · attempt 2')
 })
 
 test('the verdict decides a refusal, and an unreadable one is drawn as a refusal rather than dropped', () => {

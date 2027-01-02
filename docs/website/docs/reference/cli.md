@@ -586,7 +586,8 @@ given a different meaning, so a caller reading the fields it knows keeps working
 and `null` otherwise.
 `dependency_progress` lists, for a run with a [`swarm`](../customize/configuration.md#swarm) board,
 how each task that others depend on ended, once for each of them: `dependent`, `dependency`, `status`
-(`finished`, `failed` or `stopped`), `attempt` and `source`. It is empty otherwise.
+(`finished`, `failed` or `stopped`), `attempt`, `source` and `informational`, which is always `true`.
+The list is empty otherwise.
 
 ## `--output-schema <path>`
 
@@ -758,7 +759,7 @@ Four kinds of event are written, each with `schema` and `event`:
 |---|---|---|
 | `call` | a tool call finishes | `tool`, `target`, `refused`, as in the result object's `calls` |
 | `refusal` | a gate refuses something | `gate`, `principle`, `reason`, as in the result object's `refusals` |
-| `dependency_progress` | a board task that others depend on ends, one event for each | `dependent`, `dependency`, `status`, `attempt`, `source`, as in the result object's `dependency_progress` |
+| `dependency_progress` | a board task that others depend on ends, one event for each | `dependent`, `dependency`, `status`, `attempt`, `source`, `informational`, as in the result object's `dependency_progress` |
 | `usage` | the run's token usage changes, which is when a model request finishes | `tokens`, the cumulative counts |
 
 The last line is the result object, exactly what `--json` writes for the same run. It has no `event`

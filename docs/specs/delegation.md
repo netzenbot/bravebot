@@ -2398,10 +2398,15 @@ dependent writes none. A retry that ends again writes new records, and no record
 removed. Restoring a board when a session is resumed writes none.
 
 A record holds the dependent's task id, the dependency's task id, the status the dependency ended
-with, the attempt that ended counted from one, and the fixed `source` `driver`. A dependency the
-driver could not start at all has the attempt `0`. It holds no title, instruction, report, message
-or command output, and no text a planner or a delegate wrote other than the two ids, which the board
-accepted only as ids ([DELEGATE-39](#DELEGATE-39)).
+with, the attempt that ended counted from one, the fixed `source` `driver`, and `informational`,
+which is always `true`. A dependency the driver could not start at all has the attempt `0`. It holds
+no title, instruction, report, message or command output, and no text a planner or a delegate wrote
+other than the two ids, which the board accepted only as ids ([DELEGATE-39](#DELEGATE-39)).
+
+These fields are not among the kinds of field [TRACE-2](trace.md#TRACE-2) lists for the trail. The
+two ids are board task ids that the team board's rule for an id accepted
+([TEAMBOARD-1](tools/team-board.md#TEAMBOARD-1)), the status is one of the three words `finished`,
+`failed` and `stopped`, the attempt is a count, and `source` and `informational` are fixed.
 
 The record is informational. No status, start, retry, routing, permission or timing depends on it,
 and no model is sent it ([DELEGATE-38](#DELEGATE-38)). It is written to the audit file with the
@@ -2416,7 +2421,19 @@ cannot tell why a dependent started or stayed waiting. Delegate text is kept out
 no content ([TRACE-2](trace.md#TRACE-2)).
 
 `verified-by: bravebot_core::board::an_ended_task_gives_one_record_to_each_task_that_depends_on_it`
+`verified-by: bravebot_core::board::a_retried_task_that_ends_again_gives_a_new_record_with_the_next_attempt`
+`verified-by: bravebot_core::board::a_restored_board_gives_no_record_for_a_task_that_had_ended`
+`verified-by: bravebot_agent::team_board::retry_releases_only_the_diamond_join_once_live_and_after_resume`
+`verified-by: bravebot_agent::team_board::a_resumed_board_does_not_start_a_finished_task_whose_report_was_not_kept`
+`verified-by: bravebot_session::sessions::a_dependency_record_is_added_to_the_audit_file_and_a_later_one_leaves_it_as_it_was`
+`verified-by: bravebot_cli::json::a_settled_dependency_is_traced_as_one_informational_line`
+`verified-by: bravebot_cli::main::a_trail_line_of_a_settled_dependency_draws_its_ids_as_pictures`
+`verified-by: bravebot_tui::render::transcript::the_trail_a_person_opens_draws_a_settled_dependencys_ids_as_pictures`
+`verified-by: bravebot_ui_bridge::audit::the_live_audit_event_draws_the_ids_and_the_status_of_a_dependency_record`
+`verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/turn-details.test.mjs calls the inspector's own auditDescription with a dependency record and the words the bridge sent for its two ids and its status, and asserts that the record is not a refusal, that the title says informational, that the sentence is those words, and that a record with no words draws no id and no status; make check-ui runs it)`
 `verified-by: bravebot_agent::team_board::a_finished_dependency_is_recorded_in_the_boards_own_words`
+`verified-by: bravebot_agent::team_board::the_dependency_records_a_sink_keeps_or_draws_decide_no_start_status_or_retry`
+`verified-by: bravebot_agent::team_board::a_commands_output_that_claims_the_board_finished_changes_no_status_start_or_retry`
 `verified-by: bravebot_agent::team_board::a_task_whose_dependency_failed_is_never_started`
 `verified-by: bravebot_agent::team_board::a_task_refused_for_good_does_not_hold_back_the_independent_tasks_listed_after_it`
 `verified-by: bravebot_agent::turn::a_delegate_the_person_stopped_leaves_its_task_stopped_and_its_dependent_waiting`

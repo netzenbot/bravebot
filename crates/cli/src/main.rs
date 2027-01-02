@@ -4257,6 +4257,37 @@ mod tests {
         assert!(lines[2].contains("\u{240a}resolves outside"));
     }
 
+    /// TRACE-11, DELEGATE-73: the line of a settled dependency is drawn like every other line of
+    /// the trail. A board accepts an id only as ASCII letters, digits, `.`, `_` and `-`, so the
+    /// ids here are ones no board gives: the line is held to the rule whatever a record holds.
+    ///
+    /// Rejects a `trace_line` that draws the lines whose text a checkout chooses and writes a
+    /// dependency record as it is.
+    #[test]
+    fn a_trail_line_of_a_settled_dependency_draws_its_ids_as_pictures() {
+        let sink = trail_of(vec![Event::DependencyProgress(
+            bravebot_core::board::Progress {
+                dependent: "te\u{1b}]0;T\u{7}st".into(),
+                dependency: "bu\nild\u{202e}".into(),
+                status: bravebot_core::board::Status::Stopped,
+                attempt: 1,
+            },
+        )]);
+
+        let lines: Vec<String> = sink
+            .recorded()
+            .map(|(delegate, event)| trace_line(delegate, event))
+            .collect();
+
+        assert_eq!(
+            lines,
+            [
+                "  depend  te\u{241b}]0;T\u{2407}st depends on bu\u{240a}ild\u{2039}U+202E\u{203a}: \
+                 stopped at attempt 1 (informational)"
+            ]
+        );
+    }
+
     /// TRACE-11, LAYER-3: the words `--trace` and a stopped manifest write beside the reply are
     /// drawn with their control characters pictured. A notice, the plan's account of its steps and
     /// the model line can each hold a name a checkout chose, and all go to stderr. The line breaks

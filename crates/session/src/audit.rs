@@ -686,6 +686,14 @@ mod tests {
             edited[field] = value;
             assert_eq!(recalled(&edited), None, "{edited}");
         }
+        let mut claiming = record.clone();
+        claiming["refusal"] = json!(true);
+        assert_eq!(
+            recalled(&claiming),
+            Some(as_line(&event, None)),
+            "a record edited to claim a refusal is the line it was, which is not a refusal"
+        );
+        assert!(!as_line(&event, None).blocked);
     }
 
     /// TRACE-14. The stored record holds the operation, the names, the count left out and whether
