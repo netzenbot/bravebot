@@ -8,7 +8,9 @@
 // packaged app is the only build where that path is ever taken. It is copied in under the name
 // it has, which on Windows ends in `.exe`; teaching that lookup to find it is issue #767.
 // `bravebot-ui-files` is copied in beside it, and so is `bravebot-acp`, the ACP server an editor
-// such as Zed starts from the bundle's resources directory (docs/specs/acp.md).
+// such as Zed starts from the bundle's resources directory (docs/specs/acp.md), and `bravebot`,
+// the command line that the window's scheduled runs and Continue in Background start from beside
+// the bridge (SCHEDULE-8, BG-2).
 //
 // The bundle is named here, which is also the only way the menu bar gets the right word in
 // a release: AppKit reads it from `CFBundleName` before any of our code runs.
@@ -29,12 +31,12 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { RELEASE_FUSES, setFuses } from './fuses.mjs'
 
-// Which Rust build profile the bundle carries, and where the three executables it copies in come
+// Which Rust build profile the bundle carries, and where the four executables it copies in come
 // from. The default is the debug build, because that is what a development checkout has already
 // built and what every `pnpm run` path here produces. A bundle for anyone else carries the release
 // build, and nothing in a finished bundle says which one it got, so this is asked for rather than
 // guessed at: `--release`, as `make app-bundle` passes it, or `--executables=<dir>`, a directory
-// holding the three under the names they ship as, which is how `make app-release` hands over the
+// holding the four under the names they ship as, which is how `make app-release` hands over the
 // cross-built ones for an architecture this machine is not.
 //
 // Both of those are fused, and the debug bundle is not: a fused app ignores `--inspect`, which
@@ -55,6 +57,8 @@ export function buildProfile(argv) {
       files: `${executables}/bravebot-ui-files${exe}`,
       // The ACP server an editor starts. The app itself never runs it.
       editor: `${executables}/bravebot-acp${exe}`,
+      // The command line, which the bridge starts from beside itself.
+      program: `${executables}/bravebot${exe}`,
       // The target that hands the executables over, which is a different one per platform. Naming
       // another platform's sends whoever hit this to a target that will not produce the
       // executables they are missing.
@@ -69,12 +73,19 @@ export function buildProfile(argv) {
     agent: `${dir}/bravebot-rpc${exe}`,
     files: `${dir}/bravebot-ui-files${exe}`,
     editor: `${dir}/bravebot-acp${exe}`,
-    // What to run when one of the three is missing. `pnpm run bridge` builds the debug
+    program: `${dir}/bravebot${exe}`,
+    // What to run when one of the four is missing. `pnpm run bridge` builds the debug
     // executables and only those, so naming it for a release profile sends whoever hit this
     // around the same loop again with the same result.
     build: release ? 'make app-bundle' : 'pnpm run bridge',
     fused: release,
   }
+}
+
+// The executables of a profile that the bundle carries in its resources directory. One list, so
+// that what is checked before packaging is what is copied in.
+export function bundledExecutables(profile) {
+  return [profile.files, profile.agent, profile.editor, profile.program]
 }
 
 // What a packaged bundle needs from the network is Electron's own zip, which `@electron/get` fetches
@@ -233,7 +244,7 @@ async function main() {
     process.exit(1)
   }
 
-  for (const binary of [profile.files, profile.agent, profile.editor]) {
+  for (const binary of bundledExecutables(profile)) {
     if (!existsSync(binary)) {
       console.error(`no ${profile.name} binary at ${binary}: run \`${profile.build}\` first`)
       process.exit(1)
@@ -297,9 +308,7 @@ async function main() {
     // The Windows installer copies `icon.ico` out of the bundle for the Start menu entry, whose icon
     // has to outlive the version it came with.
     extraResource: [
-      profile.agent,
-      profile.files,
-      profile.editor,
+      ...bundledExecutables(profile),
       ...(platform === 'darwin' ? ['build/Assets.car'] : []),
       ...(platform === 'win32' ? ['build/icon.ico'] : []),
     ],

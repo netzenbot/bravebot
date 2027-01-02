@@ -1217,7 +1217,7 @@ all-platforms: darwin-arm64 darwin-amd64 linux-amd64 linux-arm64 windows-amd64 w
 .PHONY: app-bundle
 app-bundle:
 	BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=0 cargo build --release --locked \
-		-p bravebot-ui-bridge -p bravebot-ui-files
+		-p bravebot-ui-bridge -p bravebot-ui-files -p bravebot-cli
 	ui/scripts/build-session-wasm.sh
 	cd ui && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm exec electron-vite build && \
 		node scripts/package.mjs --release
@@ -1225,8 +1225,8 @@ app-bundle:
 # The desktop application's release assets, built on a Mac from what the cross-build left in
 # dist/, for both architectures whichever one this Mac is:
 #
-#   reads   dist/bravebot-rpc-darwin-<arch>, dist/bravebot-ui-files-darwin-<arch>,
-#           dist/bravebot-acp-darwin-<arch>
+#   reads   dist/bravebot-darwin-<arch>, dist/bravebot-rpc-darwin-<arch>,
+#           dist/bravebot-ui-files-darwin-<arch>, dist/bravebot-acp-darwin-<arch>
 #   writes  dist/bravebot-app-darwin-<arch>.dmg
 #
 # for <arch> arm64 and amd64, the names the CLI assets use. The executables are the ones
@@ -1284,7 +1284,7 @@ app-release: app-bundles
 app-bundles:
 	@missing=; builds=; for pair in $(APP_ARCHES); do \
 		arch=$${pair%%:*}; lacks=; \
-		for name in bravebot-rpc bravebot-ui-files bravebot-acp; do \
+		for name in bravebot bravebot-rpc bravebot-ui-files bravebot-acp; do \
 			test -f dist/$$name-darwin-$$arch || lacks="$$lacks $$name-darwin-$$arch"; \
 		done; \
 		test -f dist/session-wasm-darwin-$$arch/bravebot_session_wasm_bg.wasm || lacks="$$lacks session-wasm-darwin-$$arch"; \
@@ -1303,6 +1303,7 @@ app-bundles:
 		install -m 0755 dist/bravebot-rpc-darwin-$$arch "$$stage/$$arch/bravebot-rpc"; \
 		install -m 0755 dist/bravebot-ui-files-darwin-$$arch "$$stage/$$arch/bravebot-ui-files"; \
 		install -m 0755 dist/bravebot-acp-darwin-$$arch "$$stage/$$arch/bravebot-acp"; \
+		install -m 0755 dist/bravebot-darwin-$$arch "$$stage/$$arch/bravebot"; \
 		(cd ui && node scripts/package.mjs --executables="$$stage/$$arch" --platform=darwin --arch=$$electron); \
 	done
 
@@ -1343,7 +1344,8 @@ app-tars: app-bundles
 # The desktop application's Linux release assets, built on a Linux host from what the cross-build
 # left in dist/, for both architectures whichever one this host is:
 #
-#   reads   dist/bravebot-rpc-linux-<arch>, dist/bravebot-ui-files-linux-<arch>,
+#   reads   dist/bravebot-linux-<arch>, dist/bravebot-rpc-linux-<arch>,
+#           dist/bravebot-ui-files-linux-<arch>,
 #           dist/bravebot-acp-linux-<arch>
 #   writes  dist/bravebot-app-linux-<arch>.deb, dist/bravebot-app-linux-<arch>.rpm
 #
@@ -1373,7 +1375,7 @@ app-release-linux: app-bundles-linux
 app-bundles-linux:
 	@missing=; builds=; for pair in $(APP_ARCHES); do \
 		arch=$${pair%%:*}; lacks=; \
-		for name in bravebot-rpc bravebot-ui-files bravebot-acp; do \
+		for name in bravebot bravebot-rpc bravebot-ui-files bravebot-acp; do \
 			test -f dist/$$name-linux-$$arch || lacks="$$lacks $$name-linux-$$arch"; \
 		done; \
 		test -f dist/session-wasm-linux-$$arch/bravebot_session_wasm_bg.wasm || lacks="$$lacks session-wasm-linux-$$arch"; \
@@ -1392,6 +1394,7 @@ app-bundles-linux:
 		install -m 0755 dist/bravebot-rpc-linux-$$arch "$$stage/$$arch/bravebot-rpc"; \
 		install -m 0755 dist/bravebot-ui-files-linux-$$arch "$$stage/$$arch/bravebot-ui-files"; \
 		install -m 0755 dist/bravebot-acp-linux-$$arch "$$stage/$$arch/bravebot-acp"; \
+		install -m 0755 dist/bravebot-linux-$$arch "$$stage/$$arch/bravebot"; \
 		(cd ui && node scripts/package.mjs --executables="$$stage/$$arch" --arch=$$electron); \
 	done
 
@@ -1437,8 +1440,8 @@ app-packages-linux:
 
 # This is the Windows half of the same thing:
 #
-#   reads   dist/bravebot-<name>-windows-<arch>.exe, for <name> rpc, ui-files, acp, desktop-setup
-#           and desktop-launcher
+#   reads   dist/bravebot-windows-<arch>.exe, and dist/bravebot-<name>-windows-<arch>.exe for
+#           <name> rpc, ui-files, acp, desktop-setup and desktop-launcher
 #   writes  dist/bravebot-app-windows-<arch>-setup.exe, unsigned
 #
 # for <arch> arm64 and amd64 again, from `make windows-amd64 windows-arm64 strip`. Like
@@ -1467,7 +1470,7 @@ app-release-windows: app-tars-windows
 app-bundles-windows:
 	@missing=; builds=; for pair in $(APP_ARCHES); do \
 		arch=$${pair%%:*}; lacks=; \
-		for name in bravebot-rpc bravebot-ui-files bravebot-acp; do \
+		for name in bravebot bravebot-rpc bravebot-ui-files bravebot-acp; do \
 			test -f dist/$$name-windows-$$arch.exe || lacks="$$lacks $$name-windows-$$arch.exe"; \
 		done; \
 		test -f dist/session-wasm-windows-$$arch/bravebot_session_wasm_bg.wasm || lacks="$$lacks session-wasm-windows-$$arch"; \
@@ -1487,6 +1490,7 @@ app-bundles-windows:
 		install -m 0755 dist/bravebot-rpc-windows-$$arch.exe "$$stage/$$arch/bravebot-rpc.exe"; \
 		install -m 0755 dist/bravebot-ui-files-windows-$$arch.exe "$$stage/$$arch/bravebot-ui-files.exe"; \
 		install -m 0755 dist/bravebot-acp-windows-$$arch.exe "$$stage/$$arch/bravebot-acp.exe"; \
+		install -m 0755 dist/bravebot-windows-$$arch.exe "$$stage/$$arch/bravebot.exe"; \
 		(cd ui && node scripts/package.mjs --executables="$$stage/$$arch" --platform=win32 --arch=$$electron); \
 	done
 

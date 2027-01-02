@@ -14,10 +14,10 @@ pins):
 ```sh
 cd ui
 pnpm install --frozen-lockfile
-pnpm run dev    # builds bravebot-rpc and bravebot-ui-files, then starts Electron
+pnpm run dev    # builds bravebot-rpc, bravebot-ui-files and bravebot, then starts Electron
 ```
 
-`cargo build` at the root already compiles those two binaries, as workspace members like
+`cargo build` at the root already compiles those binaries, as workspace members like
 any other; `pnpm run dev` builds them through `ui/scripts/build-bridge.sh`, which loads
 backend credentials where a checkout has them. What a built binary holds is
 [configuration.md](configuration.md), and the front end's own commands, packaging and

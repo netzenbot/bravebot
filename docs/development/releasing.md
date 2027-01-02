@@ -152,11 +152,12 @@ once per architecture from what the cross-build left in `dist/`, and writes a di
 
 | Reads | Writes |
 | --- | --- |
-| `dist/bravebot-rpc-darwin-arm64`, `dist/bravebot-ui-files-darwin-arm64`, `dist/bravebot-acp-darwin-arm64`, `dist/session-wasm-darwin-arm64/` | `dist/bravebot-app-darwin-arm64.dmg` |
-| `dist/bravebot-rpc-darwin-amd64`, `dist/bravebot-ui-files-darwin-amd64`, `dist/bravebot-acp-darwin-amd64`, `dist/session-wasm-darwin-amd64/` | `dist/bravebot-app-darwin-amd64.dmg` |
+| `dist/bravebot-darwin-arm64`, `dist/bravebot-rpc-darwin-arm64`, `dist/bravebot-ui-files-darwin-arm64`, `dist/bravebot-acp-darwin-arm64`, `dist/session-wasm-darwin-arm64/` | `dist/bravebot-app-darwin-arm64.dmg` |
+| `dist/bravebot-darwin-amd64`, `dist/bravebot-rpc-darwin-amd64`, `dist/bravebot-ui-files-darwin-amd64`, `dist/bravebot-acp-darwin-amd64`, `dist/session-wasm-darwin-amd64/` | `dist/bravebot-app-darwin-amd64.dmg` |
 
-Those three executables are the agent the app talks to, its secure file helper, and the ACP server
-an editor starts. `dist/session-wasm-<os>-<arch>/` is the WebAssembly session client the app's main
+Those four executables are the command line, the agent the app talks to, its secure file helper, and
+the ACP server an editor starts. The command line is the CLI asset of the same release, carried under
+the name `bravebot` for the app's scheduled runs and Continue in Background to start. `dist/session-wasm-<os>-<arch>/` is the WebAssembly session client the app's main
 process loads: the module and its loader that `contrib/Dockerfile.cross` builds in each image with
 `ui/scripts/build-session-wasm.sh`, and `make darwin-arm64` and the other cross-builds copy out
 beside the executables. It is the same bytes in every image, so the packaging target refuses to build
@@ -165,8 +166,8 @@ where the main process's build reads it. It is built for `wasm32-unknown-unknown
 platform's toolchain, and a build with no `dist/session-wasm-<os>-<arch>/` stops with the name of
 the `make` target that makes it. A Mac
 cross-build writes them beside the CLI and `make strip` strips them with it, so the agent inside
-the app is the build the CLI asset on the same release page is. They go into the images and are not
-assets of their own, so `make checksums` leaves them out. Each image holds
+the app is the build the CLI asset on the same release page is. The other three go into the images and
+are not assets of their own, so `make checksums` leaves them out. Each image holds
 `Brave Bot.app`, a link to `/Applications`, and the Electron and Chromium licence files.
 `ui/package.json` states the app's version, which is the version above, so the app names the
 release it ships an agent build of. Its bundle id is `com.brave.bravebot`: macOS keys privacy
@@ -203,7 +204,7 @@ make app-tars APP_DOWNLOADS=downloads            # without
 The release build works this way, so that it never runs bravebot's code with network. The
 comment at the top of the script explains the rules the script must follow for that.
 
-The three executables in `Contents/Resources/` have to be signed on their own before the app is:
+The four executables in `Contents/Resources/` have to be signed on their own before the app is:
 `codesign --deep` does not look there, and notarisation rejects an unsigned one.
 
 `contrib/sign-mac-app.py` does that signing and makes the disk image, for one bundle at a time:
@@ -283,8 +284,8 @@ what the cross-build left in `dist/`, and writes two packages for each:
 
 | Reads | Writes |
 | --- | --- |
-| `dist/bravebot-rpc-linux-arm64`, `dist/bravebot-ui-files-linux-arm64`, `dist/bravebot-acp-linux-arm64`, `dist/session-wasm-linux-arm64/` | `dist/bravebot-app-linux-arm64.deb`, `dist/bravebot-app-linux-arm64.rpm` |
-| `dist/bravebot-rpc-linux-amd64`, `dist/bravebot-ui-files-linux-amd64`, `dist/bravebot-acp-linux-amd64`, `dist/session-wasm-linux-amd64/` | `dist/bravebot-app-linux-amd64.deb`, `dist/bravebot-app-linux-amd64.rpm` |
+| `dist/bravebot-linux-arm64`, `dist/bravebot-rpc-linux-arm64`, `dist/bravebot-ui-files-linux-arm64`, `dist/bravebot-acp-linux-arm64`, `dist/session-wasm-linux-arm64/` | `dist/bravebot-app-linux-arm64.deb`, `dist/bravebot-app-linux-arm64.rpm` |
+| `dist/bravebot-linux-amd64`, `dist/bravebot-rpc-linux-amd64`, `dist/bravebot-ui-files-linux-amd64`, `dist/bravebot-acp-linux-amd64`, `dist/session-wasm-linux-amd64/` | `dist/bravebot-app-linux-amd64.deb`, `dist/bravebot-app-linux-amd64.rpm` |
 
 Both architectures are packaged on one host. `@electron/packager` downloads the Electron runtime
 for the architecture it is asked for, and `dpkg-deb` and `rpmbuild` archive a finished tree rather
@@ -422,13 +423,13 @@ unsigned installer for each:
 
 | Reads | Writes |
 | --- | --- |
-| `dist/bravebot-<name>-windows-arm64.exe` | `dist/bravebot-app-windows-arm64-setup.exe` |
-| `dist/bravebot-<name>-windows-amd64.exe` | `dist/bravebot-app-windows-amd64-setup.exe` |
+| `dist/bravebot-windows-arm64.exe`, `dist/bravebot-<name>-windows-arm64.exe` | `dist/bravebot-app-windows-arm64-setup.exe` |
+| `dist/bravebot-windows-amd64.exe`, `dist/bravebot-<name>-windows-amd64.exe` | `dist/bravebot-app-windows-amd64-setup.exe` |
 
-for `<name>` `rpc`, `ui-files`, `acp`, `desktop-setup` and `desktop-launcher`. The first three go
-into the bundle, as on the Mac. The other two are the installer's setup program and launcher, from
-`crates/windows-setup`. The Windows cross-build writes all five beside the CLI, `make strip` strips
-them with the rest, and `make checksums` leaves them out of the assets.
+for `<name>` `rpc`, `ui-files`, `acp`, `desktop-setup` and `desktop-launcher`. The CLI asset and the
+first three of these go into the bundle, as on the Mac. The other two are the installer's setup
+program and launcher, from `crates/windows-setup`. The Windows cross-build writes all five beside the
+CLI, `make strip` strips them with the rest, and `make checksums` leaves them out of the assets.
 
 It runs on any host, and the release runs it on Linux. Everything platform-specific about a Windows
 bundle is the icon and the version resource in `Brave Bot.exe`, which `@electron/packager` writes
@@ -445,7 +446,7 @@ contrib/sign-windows-app.py ui/dist/bravebot-app-windows-<arch>.tar bravebot-app
 
 The release runs the script on a Windows node with signtool, and `make app-release-windows` runs it
 with `--unsigned`. It reads the tar as untrusted, and signs every PE in it: `Brave Bot.exe`, Electron's
-DLLs, the three executables in `resources/`, the launcher, and a copy of the setup program. It
+DLLs, the four executables in `resources/`, the launcher, and a copy of the setup program. It
 appends them to the setup program as its payload and signs that too. The installer leaves the
 signed copy behind to uninstall with, so everything an install leaves is signed. The script's
 docstring states the payload's format, and `crates/windows-setup/src/payload.rs` reads it.

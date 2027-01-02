@@ -41,7 +41,7 @@ RUN SESSION_WASM_OUT=/out/session-wasm ./ui/scripts/build-session-wasm.sh
 # `bravebot-ui-files` and the editor server `bravebot-acp`, which the build above has already
 # compiled with the rest of the workspace. `make app-release` packages the Mac three into disk
 # images, `make app-release-linux` packages the Linux three into .deb and .rpm, and
-# `make app-bundles-windows` packages the Windows three. Windows also keeps the setup program and
+# `make app-bundles-windows` packages the Windows three, each with the `bravebot` beside them. Windows also keeps the setup program and
 # the launcher of its installer, which `make app-tars-windows` puts beside the bundle. The Windows
 # executables are normalised like the CLI above, for the same reason, and extraction is where the
 # suffix goes back on.

@@ -378,7 +378,7 @@ class CheckTargets(unittest.TestCase):
                 shutil.rmtree(dist, ignore_errors=True)
                 dist.mkdir()
                 for arch in ("arm64", "amd64"):
-                    for tool in ("bravebot-rpc", "bravebot-ui-files", "bravebot-acp"):
+                    for tool in ("bravebot", "bravebot-rpc", "bravebot-ui-files", "bravebot-acp"):
                         (dist / f"{tool}-linux-{arch}").write_text("tool")
                     copy = dist / f"session-wasm-linux-{arch}"
                     copy.mkdir()

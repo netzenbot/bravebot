@@ -244,6 +244,18 @@ fn an_entry_cannot_be_added_without_a_terminal() {
     assert!(!scratch.state().exists());
 }
 
+/// The program of the crontab line that begins with `times` is `program`.
+fn assert_job_starts(scratch: &Scratch, times: &str, program: &Path) {
+    let table = scratch.table();
+    let line = table.lines().find(|line| line.starts_with(times)).unwrap();
+    let named = Path::new(line.split('\'').nth(1).unwrap());
+    assert_eq!(
+        named.canonicalize().unwrap(),
+        program.canonicalize().unwrap(),
+        "{line}"
+    );
+}
+
 #[test]
 fn an_added_entry_is_one_crontab_line_and_listed_with_what_it_may_do() {
     let scratch = Scratch::new("schedule-add-list");
@@ -258,6 +270,12 @@ fn an_added_entry_is_one_crontab_line_and_listed_with_what_it_may_do() {
     assert_eq!(table.lines().count(), 1, "{table}");
     assert!(table.starts_with("0 9 * * 1-5 '"), "{table}");
     assert!(table.contains("schedule run-now 1 >/dev/null 2>&1 # bravebot-schedule:1"));
+    // SCHEDULE-8: the command line's job starts the command line itself.
+    assert_job_starts(
+        &scratch,
+        "0 9 * * 1-5 ",
+        Path::new(env!("CARGO_BIN_EXE_bravebot")),
+    );
 
     let listed = out(&scratch.run(&["schedule", "list"]));
     assert!(listed.contains("reads and reports only"), "{listed}");
@@ -2701,7 +2719,9 @@ fn an_edit_from_the_command_line_changes_the_prompt_of_an_entry_that_may_write()
 
 /// SCHEDULE-15: a `/schedule edit` line reaches the session's rule: the expression of any entry
 /// changes, and the prompt only of one that reads. Rejects a session routed to the command line's
-/// `edit`. The test binary runs again so that `in_session` finds the scratch home and stand-ins.
+/// `edit`. SCHEDULE-8: the new job starts the process the session is, here the test binary, and
+/// rejects a terminal session given the program the window is. The test binary runs again so that
+/// `in_session` finds the scratch home and stand-ins.
 #[test]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_reads() {
@@ -2754,74 +2774,7 @@ fn a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_r
     assert_eq!(prompt_text(&scratch, "1"), "list merged pull requests");
     assert!(entry_text(&scratch, "1").contains("cron=30 17 * * *\n"));
     assert_eq!(prompt_text(&scratch, "2"), "from a session");
-}
-
-/// SCHEDULE-15: the window changes a prompt but no expression, whose job would name a program that
-/// cannot serve `run-now`. Rejects a window that takes `--cron`, alone or beside a prompt, and one
-/// that refuses every `edit`. The test binary runs
-/// again so that a window that does take it rewrites a scratch entry and not the developer's.
-#[test]
-#[expect(clippy::panic, reason = "a test fails by panicking")]
-fn the_window_changes_no_expression() {
-    const TEST: &str = "the_window_changes_no_expression";
-    const CHILD: &str = "BRAVEBOT_TEST_SCHEDULE_WINDOW_EDIT";
-
-    if std::env::var_os(CHILD).is_some() {
-        for extra in [&[][..], &["--prompt", "x"][..]] {
-            let mut line = words(&["edit", "1", "--cron", "30 17 * * *"]);
-            line.extend(words(extra));
-            let reply = match bravebot_schedule::in_window(
-                &line,
-                bravebot_schedule::TypedLine::of_a_person(),
-                Path::new("."),
-            ) {
-                bravebot_schedule::InSession::Ended(reply) => reply,
-                bravebot_schedule::InSession::Running(_) => panic!("edit started a run"),
-            };
-            assert_eq!(reply.outcome, bravebot_schedule::Outcome::Argument);
-            let said = reply.err.unwrap_or_default();
-            assert!(said.contains("not changed from the window"), "{said}");
-        }
-        let reply = match bravebot_schedule::in_window(
-            &words(&["edit", "1", "--prompt", "from the window"]),
-            bravebot_schedule::TypedLine::of_a_person(),
-            Path::new("."),
-        ) {
-            bravebot_schedule::InSession::Ended(reply) => reply,
-            bravebot_schedule::InSession::Running(_) => panic!("edit started a run"),
-        };
-        assert_eq!(
-            reply.outcome,
-            bravebot_schedule::Outcome::Done,
-            "{:?}",
-            reply.err
-        );
-        return;
-    }
-
-    let scratch = Scratch::new("schedule-edit-window");
-    added(&scratch, &[]);
-    let before = entry_text(&scratch, "1");
-    let prepared = scratch.command(&[]);
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
-        .env_clear()
-        .envs(prepared.get_envs().filter_map(|(k, v)| Some((k, v?))))
-        .env(CHILD, "1")
-        .current_dir(scratch.path.join("work"))
-        .output()
-        .unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        out(&child),
-        String::from_utf8_lossy(&child.stderr)
-    );
-    assert_eq!(
-        kept_lines(&entry_text(&scratch, "1"), &["revision"]),
-        kept_lines(&before, &[])
-    );
-    assert_eq!(prompt_text(&scratch, "1"), "from the window");
+    assert_job_starts(&scratch, "30 17 * * * ", &std::env::current_exe().unwrap());
 }
 
 fn started(command: &mut Command) -> std::process::Child {

@@ -13,14 +13,14 @@ once with `corepack enable` (ships with Node 18+); `pnpm install --frozen-lockfi
 | Command | What it does |
 | --- | --- |
 | `pnpm install --frozen-lockfile` | Install locked dependencies and set up Electron |
-| `pnpm run dev` | Set up Electron, build the three Rust executables, start hot reload |
-| `pnpm run bridge` | Build `bravebot-rpc`, `bravebot-acp` and `bravebot-ui-files`, loading credentials where configured, and the WebAssembly session client into `../dist/session-wasm` |
+| `pnpm run dev` | Set up Electron, build the four Rust executables, start hot reload |
+| `pnpm run bridge` | Build `bravebot-rpc`, `bravebot-acp`, `bravebot-ui-files` and `bravebot`, loading credentials where configured, and the WebAssembly session client into `../dist/session-wasm` |
 | `pnpm run setup:electron` | Install the Electron runtime if needed and name the development app |
 | `pnpm run name-dev-app` | Restore “Brave Bot” as the development app's menu-bar name |
 | `pnpm run typecheck` | Copy the session client's loader from `../dist/session-wasm` (build it first with `pnpm run bridge` or `make session-wasm`), then run `tsc --noEmit` |
-| `pnpm run build` | Build the three Rust executables, typecheck, bundle into `out/` |
+| `pnpm run build` | Build the four Rust executables, typecheck, bundle into `out/` |
 | `pnpm start` | Set up Electron and preview the existing bundle; does not rebuild it |
-| `pnpm run package` | Build the three Rust executables, bundle, package for macOS or Linux; does not typecheck |
+| `pnpm run package` | Build the four Rust executables, bundle, package for macOS or Linux; does not typecheck |
 | `make app-bundle` (from the root) | The same bundle, carrying release executables built with credentials required, fused |
 | `make app-release` (from the root) | A disk image per Mac architecture, from the cross-built executables in `dist/`; see [releasing](../../docs/development/releasing.md#the-desktop-application) |
 | `make app-release-linux` (from the root) | A `.deb` and an `.rpm` per Linux architecture, from the same; see [releasing](../../docs/development/releasing.md#the-linux-packages) |
@@ -267,8 +267,8 @@ main UI are visible and the Rust bridge responds, then saves a screenshot under
 `pnpm run playground` runs the renderer in a browser against a scripted bridge, with an example of
 every piece the conversation can show. See [playground](playground.md).
 
-`scripts/build-bridge.sh` builds the Rust bridge, the secure-file helper and the ACP server for
-editors, and `scripts/build-session-wasm.sh`, which `pnpm run bridge` runs next, builds the Rust
+`scripts/build-bridge.sh` builds the Rust bridge, the secure-file helper, the ACP server for
+editors and the command line, and `scripts/build-session-wasm.sh`, which `pnpm run bridge` runs next, builds the Rust
 session client for WebAssembly into `../dist/session-wasm`, which needs the `wasm32-unknown-unknown`
 target (`rustup target add wasm32-unknown-unknown`, which the script runs where it finds rustup).
 electron-vite copies the `.wasm` beside the main process's code, and stops a build that has none. TypeScript
@@ -300,8 +300,8 @@ matching Node and Rust architectures.
 `--platform=win32` packages `dist/Brave Bot-win32-<arch>/` instead, and is the one platform that
 does not have to be the host's: the icon and the version resource are all that distinguishes a
 Windows bundle, and `@electron/packager` writes both with resedit rather than with a Windows tool.
-Because the bundle is somebody else's platform, it takes `--executables=<dir>` with the three built
-for Windows in it; `make app-bundles-windows` is that command with the cross-build's three staged
+Because the bundle is somebody else's platform, it takes `--executables=<dir>` with the four built
+for Windows in it; `make app-bundles-windows` is that command with the cross-build's four staged
 for it. Packaging reads each executable's header, as it does for a Mac release, and refuses one
 that is not a Windows executable for the architecture asked for.
 
@@ -320,13 +320,14 @@ of the front end's own: the app ships an agent build, so the two are one release
 `make bump-version` at the root rewrites this manifest and its lockfile along with the workspace's,
 and `make check-versions` fails a tree where they disagree. Neither is edited by hand.
 
-All three executables, `bravebot-rpc`, `bravebot-ui-files` and `bravebot-acp`, are copied into
-the app's Resources.
+All four executables, `bravebot-rpc`, `bravebot-ui-files`, `bravebot-acp` and `bravebot`, are copied
+into the app's Resources. The app's scheduled runs and Continue in Background start the `bravebot`
+beside `bravebot-rpc`.
 Packaged builds use those copies; development builds use the workspace `../target/debug/`.
 
-A bundle for anybody else is `make app-bundle`, from the repository root: it builds the three
+A bundle for anybody else is `make app-bundle`, from the repository root: it builds the four
 executables in release mode with the backend credentials required rather than optional, and
-packages those instead. `make app-release` packages the release's own cross-built three for each
+packages those instead. `make app-release` packages the release's own cross-built four for each
 Mac architecture instead, through `--executables=<dir>`, and packaging reads the header of each
 of those executables and refuses one built for another platform or architecture than the
 bundle's. Neither command signs or notarises the

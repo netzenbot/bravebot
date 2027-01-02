@@ -104,6 +104,7 @@ SIGNED = {
     'Contents/Resources/bravebot-rpc',
     'Contents/Resources/bravebot-ui-files',
     'Contents/Resources/bravebot-acp',
+    'Contents/Resources/bravebot',
     FRAMEWORK,
     f'{FRAMEWORK}/Versions/A/Electron Framework',
     f'{FRAMEWORK}/Versions/A/Libraries/libffmpeg.dylib',

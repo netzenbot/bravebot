@@ -158,12 +158,12 @@ these from the process environment, a call made in the test process reads the ru
 test runs it in a child process with the scratch one.
 
 ```rust
-// Wrong: if the window starts to accept the edit, this rewrites the developer's own entry.
-let reply = in_window(&edit, TypedLine::of_a_person(), dir);
+// Wrong: if the session starts to accept the edit, this rewrites the developer's own entry.
+let reply = in_session(&edit, TypedLine::of_a_person(), dir);
 
 // Right: the test binary runs itself again, and the call is made with the scratch environment.
 if std::env::var_os(CHILD).is_some() {
-    let InSession::Ended(reply) = in_window(&edit, TypedLine::of_a_person(), dir) else {
+    let InSession::Ended(reply) = in_session(&edit, TypedLine::of_a_person(), dir) else {
         panic!("the edit started a run");
     };
     assert_eq!(reply.outcome, Outcome::Argument);
@@ -181,7 +181,8 @@ assert!(child.status.success());
 assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
 ```
 
-`the_window_changes_no_expression` in `crates/cli/tests/scheduled_runs.rs` takes this form.
+`a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_reads` in
+`crates/cli/tests/scheduled_runs.rs` takes this form.
 
 **Why:** the damage happens on the run that finds the regression, on a developer's machine or a
 runner, and the test failure does not say that real data was written.

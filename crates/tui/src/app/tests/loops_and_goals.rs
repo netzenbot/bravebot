@@ -1096,6 +1096,7 @@ fn a_session_draws_the_sentence_the_command_line_prints_for_the_same_words() {
                 mode: Some(bravebot_schedule::Mode::Read),
                 flags_typed: false,
                 project: Some(std::path::PathBuf::from("/work")),
+                program: bravebot_schedule::own_program(),
             },
         );
         let sentence = on_the_command_line.err.expect("a refusal");

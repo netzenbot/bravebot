@@ -5192,7 +5192,7 @@ impl Bridge {
             &open.project,
             open.running.is_some(),
             &self.emitter,
-            bravebot_schedule::in_window,
+            crate::schedules::carry_out,
         )
     }
 

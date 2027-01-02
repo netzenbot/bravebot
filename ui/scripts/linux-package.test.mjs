@@ -41,9 +41,9 @@ function bundle(t, extra = {}) {
     mkdirSync(join(dir, name, '..'), { recursive: true })
     writeFileSync(join(dir, name), contents)
   }
-  // The agent the app runs and the ACP server an editor starts, which `make app-bundles-linux`
-  // installs executable and the packager copies in as it found them.
-  for (const helper of ['bravebot-rpc', 'bravebot-acp']) {
+  // The agent the app runs, the command line it starts and the ACP server an editor starts, which
+  // `make app-bundles-linux` installs executable and the packager copies in as it found them.
+  for (const helper of ['bravebot-rpc', 'bravebot', 'bravebot-acp']) {
     writeFileSync(join(dir, 'resources', helper), 'ELF')
     chmodSync(join(dir, 'resources', helper), 0o755)
   }

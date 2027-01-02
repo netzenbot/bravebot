@@ -246,8 +246,7 @@ the person's authority at the next delivery. This is accepted.
 `/schedule list|add|edit|remove|pause|resume|pending|clear|history|run-now` typed into the terminal's or
 the window's box is carried out by `bravebot_schedule::in_session`, the code `bravebot schedule`
 uses, with the same arguments, the same checks and the same refusal sentences. A session also refuses
-a new prompt for an entry that writes, and the window, which enters through `in_window`, refuses a
-new expression too ([SCHEDULE-15](#SCHEDULE-15)). Only a line a person
+a new prompt for an entry that writes ([SCHEDULE-15](#SCHEDULE-15)). Only a line a person
 typed ([CMD-1](commands.md#CMD-1)) reaches it. A reply that reads `/schedule add ...` is text, no
 tool the planner is offered adds, removes or runs an entry, and `schedule.command`, the bridge method
 the window sends, is denied to clients of the host.
@@ -257,6 +256,14 @@ unless `--dir` names another. A mode word on an `add` line is refused with the s
 the person to the command line, where the flags are typed ([SCHEDULE-6](#SCHEDULE-6)). The
 environment variable of [SCHEDULE-2](#SCHEDULE-2) is set on the run `run-now` starts and not in the
 session.
+
+The program a new job names and `run-now` starts is `bravebot`. In a terminal session that is the
+session's own executable, as on the command line. The window's process is the bridge, which does not
+take `schedule run-now`, so the window, which enters through `in_window`, uses the `bravebot` in the
+bridge's own directory, where the desktop app carries one. No `PATH` is searched for it. Where that
+file is not there, `add`, a new expression and `run-now` are refused with a sentence: no entry or job
+is written, no run is started and nothing is recorded in the history. The other subcommands work as
+before.
 
 `run-now` is a background job. The session answers at once that it is running and draws the
 `schedule_ran` line when the run ends. The run's result goes to the entry's destination
@@ -280,7 +287,14 @@ there, and two clients that cut a line differently would disagree about what is 
 of a run, the kept question and a destination's name are text a program chose, so they are shown and
 never read by the driver.
 
-**Known cost.** `add` in a session cannot store a run that writes. That needs the command line.
+**Known costs.** `add` in a session cannot store a run that writes. That needs the command line. A
+job written from the window names the `bravebot` inside the desktop app, so moving or deleting the
+app, or writing the job while the app runs from its disk image or from the read-only copy macOS
+makes of a quarantined app, leaves a job naming a file that is not there. `schedule edit <id> --cron`
+rewrites the job. The scheduled run is the app's build, whatever `bravebot` the person has installed
+beside it. A job already written naming `bravebot-rpc` is not repaired.
+`bravebot schedule edit <id> --cron "..."` rewrites one, including with the expression the entry
+already has.
 
 `verified-by: bravebot_schedule::schedule::a_session_adds_in_read_mode_in_its_own_directory`
 `verified-by: bravebot_schedule::schedule::a_mode_word_in_a_session_add_is_refused_with_the_command_line_sentence`
@@ -311,6 +325,10 @@ never read by the driver.
 `verified-by: bravebot_ui_bridge::schedule_command::while_a_turn_runs_only_the_reads_are_carried_out`
 `verified-by: bravebot_ui_bridge::schedule_command::an_unclosed_quote_reaches_nothing`
 `verified-by: bravebot_ui_bridge::schedule_command::run_now_answers_at_once_and_reports_its_line_as_an_event`
+`verified-by: bravebot_ui_bridge::schedule_window_run::the_window_names_and_starts_the_bravebot_beside_the_bridge`
+`verified-by: bravebot_ui_bridge::schedule_window_run::without_a_bravebot_beside_the_bridge_the_window_writes_no_job_and_starts_no_run`
+`verified-by: bravebot_cli::scheduled_runs::an_added_entry_is_one_crontab_line_and_listed_with_what_it_may_do`
+`verified-by: bravebot_cli::scheduled_runs::a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_reads`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/schedule-command.test.mjs holds that only the command word, alone or with an argument, is the command, that a result arriving later is drawn as a row with its lines kept, that a refused answer is marked, that the row is plain text that is not sent to the model, and that the composer asks only from text a person typed; make check-ui runs it)`
 
 <a id="SCHEDULE-15"></a>
@@ -340,15 +358,13 @@ is running is not changed.
 
 A session's `/schedule edit` changes the expression of any entry and the prompt of an entry that only
 reads. The prompt of an entry that writes is changed on the command line, since what it may do was
-decided where the flags are typed ([SCHEDULE-8](#SCHEDULE-8)). The window's `/schedule edit` changes
-no expression: a scheduler job names the program that wrote it, and the window's process does not
-serve `run-now`, so the entry would stop firing.
+decided where the flags are typed ([SCHEDULE-8](#SCHEDULE-8)). A new job from the window names the
+program SCHEDULE-8 gives it.
 
 **Why.** Removing an entry and adding it again gives it a new id and leaves its history, kept
 question and pause behind.
 
-**Known costs.** A session cannot change the prompt of an entry that writes, and the window cannot
-change an expression. An edit that is killed between writing the entry and installing the job leaves
+**Known costs.** A session cannot change the prompt of an entry that writes. An edit that is killed between writing the entry and installing the job leaves
 the old job with the new entry, and the same edit run again installs it, without `--revision` or
 with the revision `list` now shows.
 
@@ -360,8 +376,7 @@ with the revision `list` now shows.
 `verified-by: bravebot_cli::scheduled_runs::an_edit_from_the_command_line_changes_the_prompt_of_an_entry_that_may_write`
 `verified-by: bravebot_cli::scheduled_runs::a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_reads`
 `verified-by: bravebot_cli::scheduled_runs::an_edit_and_a_remove_wait_for_a_change_under_way`
-`verified-by: bravebot_cli::scheduled_runs::the_window_changes_no_expression`
-`verified-by: bravebot_ui_bridge::schedule_window_edit::a_new_expression_typed_in_the_window_is_refused`
+`verified-by: bravebot_ui_bridge::schedule_window_run::the_window_names_and_starts_the_bravebot_beside_the_bridge`
 `verified-by: bravebot_schedule::schedule::a_session_does_not_change_the_prompt_of_an_entry_that_may_write`
 `verified-by: bravebot_schedule::schedule::an_edit_with_no_person_behind_it_is_refused`
 `verified-by: bravebot_schedule::schedule::an_entry_without_a_revision_line_is_at_the_first`
@@ -471,8 +486,9 @@ draws as nothing (a zero-width character, a bidirectional control, a tag charact
 `‹U+XXXX›`, the treatment `bravebot_agent::confirm::printable_spelled` gives every other desktop
 bridge string ([layering.md](layering.md)), while `id`, `cron`, `scheduler`, `mode` and `session` are
 validated against their fixed formats. `schedule.run` uses the
-same `run-now` path as the command line on a background thread and emits a global
-`schedule.finished` event when it ends. All `schedule.*` methods are denied to clients of the local
+same `run-now` path as the command line on a background thread, starting the program
+[SCHEDULE-8](#SCHEDULE-8) gives the window and refusing the request where there is none, and emits a
+global `schedule.finished` event when it ends. All `schedule.*` methods are denied to clients of the local
 host.
 
 The desktop Settings window provides a Schedules page showing each entry's id, cron expression,
@@ -491,6 +507,8 @@ while keeping all storage, classification and access control inside the shared R
 `verified-by: bravebot_ui_bridge::schedules::reply_outcomes_map_to_expected_error_codes`
 `verified-by: bravebot_ui_bridge::schedules::run_on_paused_entry_emits_refused_event_and_unknown_id_returns_bad_request`
 `verified-by: bravebot_ui_bridge::host_allowlist::every_schedule_method_is_denied_to_a_client_of_the_host`
+`verified-by: bravebot_ui_bridge::schedule_window_run::the_window_names_and_starts_the_bravebot_beside_the_bridge`
+`verified-by: bravebot_ui_bridge::schedule_window_run::without_a_bravebot_beside_the_bridge_the_window_writes_no_job_and_starts_no_run`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/schedules.test.mjs holds that schedule.list and schedule.finished payloads are strictly validated, that ScheduleRow renders active, paused, failing 3-strikes, quiet, pending with Clear, all five outcome pills in sentence case with accessible details as escaped plain text, and the bridge's ‹U+XXXX› marking verbatim in the prompt, directory, destination and pending cells, that SettingsView mounts Schedules, and that the main process ALLOWED set permits and sanitises all five schedule.* methods; make check-ui runs it)`
 
 <a id="SCHEDULE-13"></a>

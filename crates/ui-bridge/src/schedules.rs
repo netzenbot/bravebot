@@ -16,13 +16,31 @@
 use crate::emit::Emitter;
 use crate::protocol::{ErrorCode, Event, Failure, Request};
 use bravebot_agent::confirm::printable_spelled;
+use bravebot_i18n::t;
+use bravebot_sandbox::programs::Resolved;
 use bravebot_schedule::{
-    EntrySummary, Health, HistoryRecord, Outcome, Reply, clear_entry, format_duration, is_writable,
-    list_entries, pause_entry, resume_entry, start_entry_run, state_directory, when_ago,
+    EntrySummary, Health, HistoryRecord, InSession, Outcome, Program, Reply, TypedLine,
+    clear_entry, format_duration, is_writable, list_entries, pause_entry, resume_entry,
+    start_entry_run, state_directory, when_ago,
 };
 use serde_json::{Value, json};
+use std::path::Path;
 #[cfg(test)]
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+/// The program a job written from the window names and a run started from it runs: the `bravebot`
+/// installed beside the bridge, as for Continue in Background (SCHEDULE-8, BG-2). The bridge
+/// itself does not take `schedule run-now`.
+fn program() -> Program {
+    crate::background::program()
+        .and_then(Resolved::found_earlier)
+        .ok_or(t!(schedule_no_program))
+}
+
+/// A `/schedule` line typed in the window.
+pub fn carry_out(args: &[String], typed: TypedLine, project: &Path) -> InSession {
+    bravebot_schedule::in_window(args, typed, project, program())
+}
 
 /// `schedule.list`: all stored schedule entries with their standing, pending question, and recent
 /// outcomes.
@@ -65,7 +83,7 @@ pub fn clear(request: &Request) -> Result<Value, Failure> {
 
 /// `schedule.run`: start entry `id` in the background and emit `schedule.finished` when it ends.
 pub fn run(request: &Request, emitter: &Emitter) -> Result<Value, Failure> {
-    run_with(request, emitter, start_entry_run)
+    run_with(request, emitter, |id| start_entry_run(id, program()))
 }
 
 fn run_with(
@@ -346,7 +364,11 @@ mod tests {
             params: json!({ "id": "1" }),
         };
         let started = run_with(&paused_request, &emitter, |id| {
-            bravebot_schedule::start_entry_run_in(store.path(), id)
+            bravebot_schedule::start_entry_run_in(
+                store.path(),
+                id,
+                bravebot_schedule::own_program(),
+            )
         })
         .expect("paused entry starts background check");
         assert_eq!(started, json!({ "running": true, "id": "1" }));
@@ -380,7 +402,11 @@ mod tests {
             params: json!({ "id": "99" }),
         };
         let err = run_with(&missing_request, &emitter, |id| {
-            bravebot_schedule::start_entry_run_in(store.path(), id)
+            bravebot_schedule::start_entry_run_in(
+                store.path(),
+                id,
+                bravebot_schedule::own_program(),
+            )
         })
         .expect_err("unknown id must fail");
         assert_eq!(err.code, ErrorCode::BadRequest);

@@ -6,9 +6,10 @@
 //! the permission mode the person typed and, if the person named one, the program a run's result is
 //! to be delivered to. It is kept as two files under the state directory, the
 //! prompt alone in one so that no character in it needs escaping, and installed as one line of the
-//! person's crontab (or a launchd job or systemd timer) that runs `bravebot schedule run-now <id>`. That command starts this program's
-//! own one-shot `-p` path in the entry's directory. Nothing a run reads is ever written to an entry,
-//! and the driver reads the child's result only for the id of the session it recorded.
+//! person's crontab (or a launchd job or systemd timer) that runs `bravebot schedule run-now <id>`.
+//! That command starts `bravebot`'s own one-shot `-p` path in the entry's directory. Nothing a run
+//! reads is ever written to an entry, and the driver reads the child's result only for the id of the
+//! session it recorded.
 //!
 //! Nothing here prints or asks the terminal anything. A subcommand returns the lines it would say
 //! and how it ended ([`Reply`]), and takes as arguments what the caller knows and this crate must
@@ -21,6 +22,7 @@ use bravebot_core::ask::Asking;
 use bravebot_i18n::t;
 #[cfg(unix)]
 use bravebot_sandbox::programs::Names;
+use bravebot_sandbox::programs::Resolved;
 use bravebot_session::{search, sessions};
 use firing::{FIRING_VARIABLE, QUIET_VARIABLE};
 use std::fmt::Display;
@@ -126,6 +128,17 @@ pub struct Context {
     /// The directory the person is working in, where a new entry runs unless `--dir` names
     /// another, or `None` where it cannot be found.
     pub project: Option<PathBuf>,
+    /// The program a new job names and `run-now` starts.
+    pub program: Program,
+}
+
+/// The `bravebot` program a job names and `run-now` starts, or the sentence that says why there is
+/// none.
+pub type Program = Result<Resolved, &'static str>;
+
+/// The program of a process that is itself `bravebot`: the command line and the terminal.
+pub fn own_program() -> Program {
+    Resolved::own_executable().map_err(|_| t!(schedule_failed))
 }
 
 /// The longest prompt printed in a listing, in characters.
@@ -418,7 +431,7 @@ pub fn command(args: &[String], context: &Context) -> Reply {
         [word] if word == "pending" => pending(None),
         [word, id] if word == "pending" => pending(Some(id)),
         [word, id] if word == "clear" => clear(id),
-        [word, id] if word == "run-now" => run_now(id),
+        [word, id] if word == "run-now" => run_now(id, context.program.clone()),
         [word] if word == "history" => history(None),
         [word, id] if word == "history" => history(Some(id)),
         _ => Reply::said(Outcome::Argument, t!(schedule_usage)),
@@ -463,6 +476,11 @@ enum Surface {
 /// mode of the session is never inherited, and a mode word is refused with a sentence that points
 /// at the command line. `run-now` runs in the background.
 pub fn in_session(args: &[String], typed: TypedLine, project: &Path) -> InSession {
+    carried_out(args, typed, project, own_program())
+}
+
+/// [`in_session`] with the program the client's own process is not.
+fn carried_out(args: &[String], typed: TypedLine, project: &Path, program: Program) -> InSession {
     if let [word, rest @ ..] = args
         && word == "add"
         && rest
@@ -477,7 +495,7 @@ pub fn in_session(args: &[String], typed: TypedLine, project: &Path) -> InSessio
     if let [word, id] = args
         && word == "run-now"
     {
-        return InSession::Running(run_now_in_the_background(id.clone()));
+        return InSession::Running(run_now_in_the_background(id.clone(), program));
     }
     if let [word, id, rest @ ..] = args
         && word == "edit"
@@ -485,32 +503,28 @@ pub fn in_session(args: &[String], typed: TypedLine, project: &Path) -> InSessio
         return InSession::Ended(edit(
             id,
             rest,
-            &session_context(typed, project),
+            &session_context(typed, project, program),
             Surface::Session,
         ));
     }
-    InSession::Ended(command(args, &session_context(typed, project)))
+    InSession::Ended(command(args, &session_context(typed, project, program)))
 }
 
-/// [`in_session`] for a line typed in the desktop window. The window's process does not serve
-/// `run-now` and a scheduler job names the process that wrote it, so an expression is not changed
-/// there (SCHEDULE-15).
-pub fn in_window(args: &[String], typed: TypedLine, project: &Path) -> InSession {
-    if let [word, id, rest @ ..] = args
-        && word == "edit"
-        && is_an_id(id)
-        && read_change(rest).is_some_and(|change| change.cron.is_some())
+/// [`in_session`] for a line typed in the desktop window, whose process cannot serve `run-now`:
+/// `program` is the `bravebot` installed beside it (SCHEDULE-8). With none, `run-now` is refused
+/// here, so that nothing is recorded against the entry.
+pub fn in_window(args: &[String], typed: TypedLine, project: &Path, program: Program) -> InSession {
+    if let [word, _] = args
+        && word == "run-now"
+        && let Err(sentence) = program
     {
-        return InSession::Ended(Reply::said(
-            Outcome::Argument,
-            t!(schedule_edit_cron_on_the_command_line, id = id),
-        ));
+        return InSession::Ended(Reply::said(Outcome::Failed, sentence));
     }
-    in_session(args, typed, project)
+    carried_out(args, typed, project, program)
 }
 
-/// What a client calls to carry out a typed line: [`in_session`], [`in_window`] or a stand-in for
-/// a test.
+/// What a client calls to carry out a typed line: [`in_session`], the window's call of
+/// [`in_window`] or a stand-in for a test.
 pub type SessionRun = fn(&[String], TypedLine, &Path) -> InSession;
 
 /// Cut the argument of `/schedule` into words and carry it out with `carry_out`, for every client
@@ -533,12 +547,13 @@ pub fn typed_in_session(
 
 /// What a line typed in a session is run with: read mode whatever mode the session is in, no
 /// permission flag, and the session's own directory.
-fn session_context(typed: TypedLine, project: &Path) -> Context {
+fn session_context(typed: TypedLine, project: &Path, program: Program) -> Context {
     Context {
         typed: Some(typed),
         mode: Some(Mode::Read),
         flags_typed: false,
         project: Some(project.to_path_buf()),
+        program,
     }
 }
 
@@ -546,8 +561,8 @@ fn session_context(typed: TypedLine, project: &Path) -> Context {
 /// entry's lock is held on that thread until the run is recorded, and the operating system lets go
 /// of it if the session ends first (SCHEDULE-4). The variable that names the entry is set on the
 /// run's own environment only (`run_now`), never on the session's (SCHEDULE-2).
-fn run_now_in_the_background(id: String) -> std::sync::mpsc::Receiver<Reply> {
-    on_a_thread(move || run_now(&id))
+fn run_now_in_the_background(id: String, program: Program) -> std::sync::mpsc::Receiver<Reply> {
+    on_a_thread(move || run_now(&id, program))
 }
 
 /// `run` on a thread of its own, its reply sent down the channel returned.
@@ -1452,6 +1467,7 @@ fn edit(id: &str, words: &[String], context: &Context, surface: Surface) -> Repl
         cron.as_deref(),
         prompt,
         surface,
+        &context.program,
     )
 }
 
@@ -1463,6 +1479,7 @@ fn edit_in(
     cron: Option<&str>,
     prompt: Option<&str>,
     surface: Surface,
+    program: &Program,
 ) -> Reply {
     let kept = kept_beside(store);
     let Ok(_changing) = kept.lock_changes() else {
@@ -1513,8 +1530,9 @@ fn edit_in(
     // Everything that can refuse the new registration without changing anything is asked first.
     let replacement = match cron {
         Some(cron) => {
-            let Ok(me) = bravebot_sandbox::programs::Resolved::own_executable() else {
-                return Reply::said(Outcome::Failed, t!(schedule_failed));
+            let me = match program {
+                Ok(me) => me,
+                Err(sentence) => return Reply::said(Outcome::Failed, *sentence),
             };
             let Some(program) = me.as_path().to_str() else {
                 return Reply::said(Outcome::Failed, t!(schedule_failed));
@@ -1603,8 +1621,9 @@ fn add(words: &[String], context: &Context) -> Reply {
         };
         text.push_str(&lines);
     }
-    let Ok(me) = bravebot_sandbox::programs::Resolved::own_executable() else {
-        return Reply::said(Outcome::Failed, t!(schedule_failed));
+    let me = match &context.program {
+        Ok(me) => me,
+        Err(sentence) => return Reply::said(Outcome::Failed, *sentence),
     };
     let Some(store) = store() else {
         return Reply::said(Outcome::Failed, t!(schedule_no_store));
@@ -1841,10 +1860,12 @@ pub fn clear_entry(id: &str) -> Reply {
 /// completion reply.
 ///
 /// Uses the same `run_now_in` path as the command line, so a paused or overlapping firing is
-/// handled and recorded identically.
+/// handled and recorded identically. With no `program` the run is refused before anything is
+/// recorded.
 pub fn start_entry_run_in(
     store: &Path,
     id: &str,
+    program: Program,
 ) -> Result<std::sync::mpsc::Receiver<Reply>, Reply> {
     if entry_named(store, id).is_none() {
         return Err(Reply::said(
@@ -1852,23 +1873,27 @@ pub fn start_entry_run_in(
             t!(schedule_missing, id = id),
         ));
     }
+    let me = program.map_err(|sentence| Reply::said(Outcome::Failed, sentence))?;
     let dir = store.to_path_buf();
     let owned_id = id.to_string();
-    Ok(on_a_thread(move || run_now_in(&dir, &owned_id)))
+    Ok(on_a_thread(move || run_now_in(&dir, &owned_id, Ok(me))))
 }
 
 /// Start entry `id` in the background if it exists, returning a receiver for its completion reply.
 ///
 /// Uses the same `run_now` path as the command line, so a paused or overlapping firing is handled
 /// and recorded identically.
-pub fn start_entry_run(id: &str) -> Result<std::sync::mpsc::Receiver<Reply>, Reply> {
+pub fn start_entry_run(
+    id: &str,
+    program: Program,
+) -> Result<std::sync::mpsc::Receiver<Reply>, Reply> {
     let Some(store) = store_to_read() else {
         return Err(Reply::said(
             Outcome::Argument,
             t!(schedule_missing, id = id),
         ));
     };
-    start_entry_run_in(&store, id)
+    start_entry_run_in(&store, id, program)
 }
 
 /// The state directory schedules live under, for display in front ends.
@@ -2171,10 +2196,10 @@ fn run_arguments(entry: &Entry) -> Vec<String> {
     arguments
 }
 
-/// The one-shot run of `entry`, not yet started. The environment is this process's own, as a
-/// person's shell would give it, for the reason `sessions` gives for starting its own executable
-/// again. The variable that names the entry is set on this command only, so the process that
-/// started it, a terminal session among them, never holds it (SCHEDULE-2).
+/// The one-shot run of `entry` by the `bravebot` at `me`, not yet started. The environment is this
+/// process's own, as a person's shell would give it, for the reason `sessions` gives for starting
+/// its own executable again. The variable that names the entry is set on this command only, so the
+/// process that started it, a terminal session among them, never holds it (SCHEDULE-2).
 fn run_command(
     entry: &Entry,
     id: &str,
@@ -2185,7 +2210,7 @@ fn run_command(
         me,
         bravebot_sandbox::programs::Inherits::All,
         bravebot_sandbox::programs::SearchPath::Inherited,
-        // This program started again for the entry (SCHEDULE-2).
+        // bravebot started again for the entry (SCHEDULE-2).
         bravebot_sandbox::programs::CodeSelectors::Kept,
     );
     command.args(run_arguments(entry));
@@ -2302,15 +2327,15 @@ fn settle_unstarted(kept: &firing::Store, id: &str, granted: Option<&Granted>) {
 
 /// `bravebot schedule run-now <id>`: the entry's one-shot run, started now, and recorded. Blocks
 /// until the run ends, and holds the entry's lock for that long.
-fn run_now(id: &str) -> Reply {
+fn run_now(id: &str, program: Program) -> Reply {
     let Some(store) = store_to_read() else {
         return Reply::said(Outcome::Argument, t!(schedule_missing, id = id));
     };
-    run_now_in(&store, id)
+    run_now_in(&store, id, program)
 }
 
 /// [`run_now`] for the entries kept in `store`.
-fn run_now_in(store: &Path, id: &str) -> Reply {
+fn run_now_in(store: &Path, id: &str, program: Program) -> Reply {
     let Some(entry) = entry_named(store, id) else {
         return Reply::said(Outcome::Argument, t!(schedule_missing, id = id));
     };
@@ -2361,10 +2386,13 @@ fn run_now_in(store: &Path, id: &str) -> Reply {
         Err(reply) => return reply,
     };
     let began = sessions::now();
-    let Ok(me) = bravebot_sandbox::programs::Resolved::own_executable() else {
-        settle_unstarted(&kept, id, granted.as_ref());
-        record_start_failure(store, id, began, 0);
-        return Reply::said(Outcome::Failed, t!(schedule_failed));
+    let me = match program {
+        Ok(me) => me,
+        Err(sentence) => {
+            settle_unstarted(&kept, id, granted.as_ref());
+            record_start_failure(store, id, began, 0);
+            return Reply::said(Outcome::Failed, sentence);
+        }
     };
     let mut command = run_command(&entry, id, &me, granted.as_ref());
     command
@@ -2939,7 +2967,7 @@ mod tests {
     /// implementation that passes the session's own mode on, or one with no directory.
     #[test]
     fn a_session_adds_in_read_mode_in_its_own_directory() {
-        let context = session_context(TypedLine::of_a_person(), Path::new("/work"));
+        let context = session_context(TypedLine::of_a_person(), Path::new("/work"), own_program());
         assert_eq!(context.mode, Some(Mode::Read));
         assert!(!context.flags_typed);
         assert_eq!(context.project.as_deref(), Some(Path::new("/work")));
@@ -2976,6 +3004,7 @@ mod tests {
                 None,
                 Some("other"),
                 Surface::Session,
+                &own_program(),
             );
 
             let entry = entry_named(store.path(), "1").expect("reads");
@@ -3005,6 +3034,7 @@ mod tests {
             mode: Some(Mode::Read),
             flags_typed: false,
             project: None,
+            program: own_program(),
         };
         let words = ["--prompt".to_string(), "other".to_string()];
         // An id no real store is likely to hold: without the check under test this would otherwise
@@ -3093,6 +3123,7 @@ mod tests {
                     mode: Some(Mode::Read),
                     flags_typed: false,
                     project: Some(PathBuf::from("/work")),
+                    program: own_program(),
                 },
             );
             assert_eq!(in_a_session, on_the_command_line, "{words:?}");
@@ -3266,7 +3297,7 @@ mod tests {
         std::fs::write(store.path().join("1.entry"), text).unwrap();
         std::fs::write(store.path().join("1.prompt"), "hi").unwrap();
         std::fs::write(store.path().join("1.pending"), "Pick: Deploy?\n1. Yes\n").unwrap();
-        let reply = run_now_in(store.path(), "1");
+        let reply = run_now_in(store.path(), "1", own_program());
         assert_eq!(reply.outcome, Outcome::Failed, "{reply:?}");
         assert_eq!(
             std::fs::read_to_string(store.path().join("1.pending")).unwrap(),
@@ -3483,6 +3514,7 @@ mod tests {
             mode: Some(Mode::Read),
             flags_typed: false,
             project: Some(scratch.path().to_path_buf()),
+            program: own_program(),
         };
         for bad in [
             "notify",
@@ -4000,7 +4032,7 @@ mod tests {
             .hold("1")
             .expect("held")
             .expect("free");
-        let reply = run_now_in(store.path(), "1");
+        let reply = run_now_in(store.path(), "1", own_program());
         assert_eq!(reply.outcome, Outcome::Done);
         assert_eq!(reply.out, vec![t!(schedule_skipped_running, id = "1")]);
         assert_eq!(reply.err, None);
@@ -4053,7 +4085,7 @@ mod tests {
             std::fs::write(store.path().join("1.entry"), text).expect("entry");
             std::fs::write(store.path().join("1.prompt"), "hi").expect("prompt");
             let path = store.path().to_path_buf();
-            let receiver = on_a_thread(move || run_now_in(&path, "1"));
+            let receiver = on_a_thread(move || run_now_in(&path, "1", own_program()));
             if listening {
                 let reply = receiver
                     .recv_timeout(Duration::from_secs(60))

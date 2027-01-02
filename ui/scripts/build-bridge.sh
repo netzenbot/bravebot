@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Build bravebot-rpc, with the agent's credentials baked in where they can be found.
+# Build bravebot-rpc and what the app runs beside it, with the agent's credentials baked in where
+# they can be found. `bravebot` is one of them: a scheduled run and Continue in Background start
+# the one beside the bridge.
 #
 # bravebot captures its backend credentials at COMPILE time (see crates/config/build.rs).
 # That is deliberate: a release binary is built where the secrets are and used anywhere, so
@@ -31,16 +33,18 @@ if [ -d "$AGENT" ]; then
   AGENT="$(cd "$AGENT" && pwd -P)"
 fi
 
-# The unconfigured build is opted into here, for these two packages, rather than in a
+# The unconfigured build is opted into here, for these three packages, rather than in a
 # `.cargo/config.toml`. Cargo reads that file from the invocation directory upwards, and
 # since the front end became a subdirectory of the workspace one under `ui/` applied to
 # every member: `cd ui && cargo build -p bravebot-cli` produced the shipping binary with no
 # credentials baked in and nothing said so, which is the failure the config build script
 # exists to refuse. A packaged release must NOT rely on this; it is built the way the
 # agent's own releases are, with the credentials present.
+PACKAGES=(-p bravebot-ui-bridge -p bravebot-ui-files -p bravebot-cli)
+
 build() {
   BRAVEBOT_ALLOW_UNCONFIGURED_BUILD="${BRAVEBOT_ALLOW_UNCONFIGURED_BUILD:-1}" \
-    cargo build -p bravebot-ui-bridge -p bravebot-ui-files "$@"
+    cargo build "${PACKAGES[@]}" "$@"
 }
 
 if [ "${BRAVEBOT_BUILD_UNCONFIGURED:-0}" = 1 ]; then
@@ -68,7 +72,7 @@ fi
 if command -v direnv >/dev/null 2>&1 && [ -f "$AGENT/.envrc" ]; then
   if direnv exec "$AGENT" true 2>/dev/null; then
     echo "building with credentials from $AGENT/.envrc" >&2
-    direnv exec "$AGENT" cargo build -p bravebot-ui-bridge -p bravebot-ui-files "$@"
+    direnv exec "$AGENT" cargo build "${PACKAGES[@]}" "$@"
     exit $?
   fi
   echo "warning: $AGENT/.envrc is not allowed. Run: direnv allow $AGENT" >&2

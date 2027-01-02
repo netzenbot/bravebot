@@ -909,8 +909,8 @@ jobs:
         run: file "dist/bravebot-${{ matrix.name }}${{ matrix.ext }}"
 
       # The desktop app's two executables, its editor server bravebot-acp, and the installer's
-      # setup program and launcher, which the Windows installers job below packages. They are
-      # stripped as a release strips them.
+      # setup program and launcher, which the Windows installers job below packages with the
+      # bravebot extracted above. They are stripped as a release strips them.
       - name: Keep the desktop helpers
         if: startsWith(matrix.name, 'windows-')
         run: |
@@ -935,6 +935,7 @@ jobs:
         with:
           name: desktop-helpers-${{ matrix.name }}
           path: |
+            dist/bravebot-${{ matrix.name }}.exe
             dist/bravebot-rpc-${{ matrix.name }}.exe
             dist/bravebot-acp-${{ matrix.name }}.exe
             dist/bravebot-ui-files-${{ matrix.name }}.exe
@@ -951,9 +952,10 @@ jobs:
   # workspace like any other: path-filtering them away by directory would rebuild the
   # submodule problem inside one repository, which is the whole thing folding the front end
   # in was meant to fix. This job compiles them anyway, because `pnpm run build` runs
-  # `scripts/build-bridge.sh` to produce the two binaries the app spawns, so it needs the
-  # toolchain and the cache the sibling Rust jobs have, and it runs when any crate those two
-  # name changes, however far down.
+  # `scripts/build-bridge.sh` to produce the three binaries the app carries, so it needs the
+  # toolchain and the cache the sibling Rust jobs have. It runs when any crate that
+  # `bravebot-rpc` or `bravebot-ui-files` names changes, however far down. A change to the
+  # command line alone does not start it, since no check of the desktop UI runs `bravebot`.
   ui:
     name: Front end
     runs-on: ubuntu-latest

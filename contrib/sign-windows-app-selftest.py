@@ -63,7 +63,7 @@ LAUNCHER = 'bravebot-desktop-launcher.exe'
 
 # These are the bundle's files, relative to it, and the ones that are PE files.
 EXECUTABLES = ('Brave Bot.exe', 'ffmpeg.dll', 'libEGL.dll', 'resources/bravebot-rpc.exe',
-               'resources/bravebot-ui-files.exe', 'resources/bravebot-acp.exe')
+               'resources/bravebot-ui-files.exe', 'resources/bravebot-acp.exe', 'resources/bravebot.exe')
 DATA = {
     'LICENSE': b'licence',
     'LICENSES.chromium.html': b'<html>',
@@ -257,6 +257,8 @@ class SignWindowsAppTest(Fixture):
                 m for m in members if m[0] != f'{ROOT}/resources/bravebot-ui-files.exe'],
             'no editor server': lambda members: [
                 m for m in members if m[0] != f'{ROOT}/resources/bravebot-acp.exe'],
+            'no command line': lambda members: [
+                m for m in members if m[0] != f'{ROOT}/resources/bravebot.exe'],
             'no icon': lambda members: [m for m in members if m[0] != f'{ROOT}/resources/icon.ico'],
             'two bundles': lambda members: members + [('Brave Bot-win32-arm64', None)],
             'an unknown architecture': lambda members: [
@@ -273,7 +275,7 @@ class SignWindowsAppTest(Fixture):
 
     def test_an_executable_for_the_other_architecture_is_refused(self):
         for name in (f'{ROOT}/Brave Bot.exe', f'{ROOT}/ffmpeg.dll', f'{ROOT}/resources/bravebot-rpc.exe',
-                     f'{ROOT}/resources/bravebot-acp.exe', STUB, LAUNCHER):
+                     f'{ROOT}/resources/bravebot-acp.exe', f'{ROOT}/resources/bravebot.exe', STUB, LAUNCHER):
             with self.subTest(name=name):
                 change = _replacing(name, _pe(ARM64, b'other'))
                 out = self._run(self._app_tar(change=change))

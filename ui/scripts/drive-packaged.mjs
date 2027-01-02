@@ -47,6 +47,16 @@ check(
 
 check(existsSync(`${BUNDLE}/Contents/Resources/bravebot-ui-files`), 'the secure file helper ships beside the app')
 
+// The command line a scheduled run and Continue in Background start, run here for the same reason
+// as the ACP server below.
+const program = `${BUNDLE}/Contents/Resources/bravebot`
+check(existsSync(program), 'the command line ships beside the agent')
+const said = existsSync(program) ? spawnSync(program, ['--version'], { encoding: 'utf8', timeout: 30000 }) : undefined
+check(
+  said?.status === 0 && said.stdout.startsWith('bravebot '),
+  `and its --version exits 0 (${said ? `${said.status ?? said.signal ?? said.error?.message}: ${(said.stdout ?? '').trim() || (said.stderr ?? '').trim()}` : 'not run'})`,
+)
+
 // The ACP server an editor starts. Nothing in the app runs it, so it is run here: `--version`
 // answers before the server reads stdin or the store.
 const editor = `${BUNDLE}/Contents/Resources/bravebot-acp`

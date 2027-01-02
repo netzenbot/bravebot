@@ -154,7 +154,9 @@ QUIET_UNDER = ("docs/", "agents/", "contrib/", ".githooks/", "verify/")
 
 # The crates the desktop app spawns, which it builds, with everything they name, before it runs.
 # `session-wasm` is the binding that the desktop's client loads, built from the session client, so a
-# change to the session client or to a crate under it is a change to the desktop's job as well.
+# change to the session client or to a crate under it is a change to the desktop's job as well. The
+# app also builds and carries `cli`, which is left out: no check of the desktop UI runs `bravebot`,
+# and the Rust job compiles it.
 DESKTOP = ("ui-bridge", "ui-files", "session-wasm")
 
 # The crates the Android app builds: the session client's bindings with everything they name, and

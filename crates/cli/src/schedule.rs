@@ -42,6 +42,7 @@ pub(crate) fn command(args: &[String], typed: &Typed) -> ExitCode {
         mode: typed.mode(),
         flags_typed: typed.bypass.is_some() || typed.starts_in.is_some(),
         project: std::env::current_dir().ok(),
+        program: bravebot_schedule::own_program(),
     };
     finish(bravebot_schedule::command(args, &context))
 }
