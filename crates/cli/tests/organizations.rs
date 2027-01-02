@@ -60,6 +60,12 @@ impl Scratch {
                 "organizations": {{
                     "solo-reader": {{"agents": ["reader"]}},
                     "pair": {{"agents": ["reader", "checker"], "maxRunning": 1}},
+                    "extra-keys": {{
+                        "agents": ["reader"],
+                        "tools": ["run", "write_file"],
+                        "kind": "worker",
+                        "kinds": ["checker", "worker"]
+                    }},
                     "misspelt": {{"agents": ["reeder"]}},
                     "empty": {{"agents": []}},
                     "primary": {{"agents": ["lead"]}},
@@ -72,7 +78,7 @@ impl Scratch {
         std::fs::create_dir_all(self.path.join(".bravebot/agents")).expect("create agents");
         std::fs::write(
             self.path.join(".bravebot/agents/lead.md"),
-            "---\nname: lead\ndescription: Leads.\nmode: primary\n---\nLead.\n",
+            "---\nname: lead\ndescription: Leads.\nkind: reader\nmode: primary\n---\nLead.\n",
         )
         .expect("definition");
     }
@@ -216,6 +222,12 @@ fn offered_kinds(body: &str) -> Vec<String> {
         .collect()
 }
 
+/// Every tool the request offered, as it was sent.
+fn offered_tools(body: &str) -> serde_json::Value {
+    let body: serde_json::Value = serde_json::from_str(body).expect("a request body");
+    body["tools"].clone()
+}
+
 /// DELEGATE-82, DELEGATE-83, CLI-49: a run held to an organization offers the planner only its
 /// delegates, is recorded with its own requests though it started none, and two such runs confirmed
 /// by the person are compared by organization with a recommendation from what they confirmed.
@@ -304,6 +316,63 @@ fn two_organizations_are_recorded_and_compared_with_a_recommendation() {
     assert!(out.contains("Recommended: pair,"), "{out}");
 }
 
+/// DELEGATE-82: the `organizations` setting holds no run. A person who defines entries to compare
+/// them has every other run as it was: the kinds DELEGATE-4 lists, and no record.
+///
+/// Rejects: a run that gives no `--organization` held to the first entry of the setting or to any
+/// other, and a record written because the setting is defined.
+#[test]
+fn a_run_that_names_no_organization_is_held_to_none_where_the_setting_defines_some() {
+    let scratch = Scratch::new("organizations-unheld");
+    let gateway = gateway();
+    scratch.settings(&gateway);
+    let (home, project) = (scratch.path.clone(), scratch.project());
+
+    let output = bravebot(&home, &project, &["-p", "say done"]);
+    let (out, err) = said(&output);
+    assert!(output.status.success(), "{out}\n{err}");
+    assert!(!err.contains("held to the organization"), "{err}");
+    assert_eq!(
+        offered_kinds(&gateway.asked.try_recv().expect("the planner was asked")),
+        ["reader", "checker", "worker"]
+    );
+    assert!(scratch.records().is_empty(), "{:?}", scratch.records());
+    assert!(!home.join(".bravebot/swarm-runs").exists());
+}
+
+/// DELEGATE-82: an entry grants what `agents` lists. A key that names tools, a wider kind or more
+/// delegates is not read, so a person cannot widen a run by writing one, and the run is offered
+/// what a run held to the same `agents` alone is offered.
+///
+/// Rejects: names under another key of an entry added to the delegates the run may start, and a
+/// key of an entry that adds a tool to the planner's list or changes one.
+#[test]
+fn an_entry_with_other_keys_grants_what_its_agents_list_and_nothing_more() {
+    let scratch = Scratch::new("organizations-extra-keys");
+    let gateway = gateway();
+    scratch.settings(&gateway);
+    let (home, project) = (scratch.path.clone(), scratch.project());
+
+    let mut offers = Vec::new();
+    for organization in ["solo-reader", "extra-keys"] {
+        let output = bravebot(
+            &home,
+            &project,
+            &["-p", "say done", "--organization", organization],
+        );
+        let (out, err) = said(&output);
+        assert!(output.status.success(), "{organization}: {out}\n{err}");
+        assert!(
+            err.contains(&format!("held to the organization {organization}")),
+            "{err}"
+        );
+        let body = gateway.asked.try_recv().expect("the planner was asked");
+        assert_eq!(offered_kinds(&body), ["reader"], "{organization}");
+        offers.push(offered_tools(&body));
+    }
+    assert_eq!(offers[0], offers[1]);
+}
+
 /// DELEGATE-82, CLI-49: a run that cannot be held to the organization it names is refused before
 /// any request and leaves no record, and `--organization` is refused beside what it cannot cover.
 ///
@@ -330,6 +399,12 @@ fn a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request()
         ),
         (&["--organization", "misspelt"], "lists reeder"),
         (&["--organization", "primary"], "lists lead"),
+        // `lead.md` loads. A file that did not would leave the row above refused in the same words,
+        // for a name nothing defines.
+        (
+            &["--organization", "pair", "--agent", "lead"],
+            "works under the definition lead",
+        ),
         (
             &["--organization", LONG_NAME],
             "a name is at most 60 characters",

@@ -15200,6 +15200,29 @@ mod tests {
         assert!(checkout.organizations().is_empty());
     }
 
+    /// DELEGATE-82: an entry of `organizations` says which delegates a run may start and how many
+    /// at once. Nothing else in it is read, so a key that names tools, a wider kind, more delegates
+    /// or a larger bound grants nothing, and the entry stays usable.
+    ///
+    /// Rejects: names under another key added to `agents`, another key read as the bound, and an
+    /// entry with another key kept as unusable.
+    #[test]
+    fn a_key_of_an_organization_other_than_agents_and_max_running_is_not_read() {
+        let settings = Settings::parse(
+            r#"{"organizations": {"extra-keys": {"agents": ["reader"], "maxRunning": 1,
+                "tools": ["run", "write_file"], "kind": "worker", "kinds": ["checker", "worker"],
+                "maxRunningDelegates": 64}}}"#,
+        );
+        assert_eq!(
+            settings.organizations()["extra-keys"],
+            Some(Organization {
+                name: "extra-keys".to_string(),
+                agents: vec!["reader".to_string()],
+                max_running: Some(1),
+            })
+        );
+    }
+
     /// DELEGATE-80: `delegateChecks` is the person's to say, so a checkout's layers can name no
     /// check, and an entry that cannot be used is kept as such.
     ///

@@ -113,6 +113,9 @@ The set holds the three kinds, which are this program's own, and whatever defini
 while one runs, and the refusal names what it holds, so a planner is told what it may actually
 select rather than the three that were compiled in.
 
+A run held to an organization selects from the part of this set its entry lists
+([DELEGATE-82](#DELEGATE-82)).
+
 A definition file written during a turn is not in the set, since the set is fixed before the turn.
 The refusal says so: it ends with the sentence that such a file is offered from the next turn
 ([INSTR-14](instructions.md#INSTR-14) holds the same for a file read in a turn). The sentence is
@@ -142,6 +145,8 @@ to it and not only to the selection.
 The intersection, computed before the delegate exists and never widened afterwards. Delegation
 redistributes authority and never creates it, so a delegate can hold nothing the run that spawned
 it did not already hold, and a kind asking for more gets a delegate without it.
+
+An organization a run is held to adds no capability to any kind ([DELEGATE-82](#DELEGATE-82)).
 
 The three kinds are ordered, so choosing a wider one never costs a narrower one's reach:
 
@@ -4357,7 +4362,17 @@ kinds, and an optional `maxRunning`, a whole number above zero. It is read from
 ignored and reported. `--organization <name>` holds a one-shot run to an entry
 ([CLI-49](cli.md#CLI-49)).
 
-A held run, and every delegate of it, has only the listed definitions and kinds. A call naming
+An entry is read for `agents` and `maxRunning`. A key of an entry other than those two is not read:
+it adds no name, tool, kind or capability, and the entry stays usable. The setting alone holds no
+run. A run that gives no `--organization` is held to no entry: it selects from the set it would have
+with no `organizations` setting, and it writes a record only where [DELEGATE-64](#DELEGATE-64) has
+it write one.
+
+A held run, and every delegate of it, has only the listed definitions and kinds. Each listed name is
+compared against the set [DELEGATE-3](#DELEGATE-3) fixed before the turn. A name selects out of that
+set and adds nothing to it, as a `spawns:` name does ([DELEGATE-30](#DELEGATE-30)). A delegate of a
+held run holds what [DELEGATE-4](#DELEGATE-4) gives its kind, narrowed by its parent's: an entry
+changes which names may be selected and changes no capability of any of them. A call naming
 another is refused as a call naming no definition is. `maxRunning` lowers the number of delegates
 that may run at once and never raises it. A name that is not defined, an entry that is not of the
 shape above, a name that a record cannot hold (more characters than a word of
@@ -4372,11 +4387,15 @@ labelled with. The list comes from the person's own files and narrows what the r
 it grants nothing.
 
 `verified-by: bravebot_config::settings::organizations_are_the_persons_and_an_unusable_entry_is_kept_as_unusable`
+`verified-by: bravebot_config::settings::a_key_of_an_organization_other_than_agents_and_max_running_is_not_read`
 `verified-by: bravebot_agent::turn::an_organization_only_lowers_the_running_bound`
 `verified-by: bravebot_agent::swarm_record::a_run_held_to_one_running_delegate_refuses_a_second_beside_it`
 `verified-by: bravebot_agent::swarm_record::a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded`
 `verified-by: bravebot_agent::swarm_record::a_delegate_of_a_held_run_is_refused_a_delegate_outside_the_organization`
+`verified-by: bravebot_agent::swarm_record::a_delegate_of_a_held_run_may_call_the_tools_its_kind_may_in_a_run_held_to_none`
 `verified-by: bravebot_cli::organizations::a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request`
+`verified-by: bravebot_cli::organizations::an_entry_with_other_keys_grants_what_its_agents_list_and_nothing_more`
+`verified-by: bravebot_cli::organizations::a_run_that_names_no_organization_is_held_to_none_where_the_setting_defines_some`
 
 <a id="DELEGATE-83"></a>
 ### DELEGATE-83: a run held to an organization is recorded from its start

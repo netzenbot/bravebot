@@ -1259,6 +1259,124 @@ fn a_delegate_of_a_held_run_is_refused_a_delegate_outside_the_organization() {
     );
 }
 
+/// The names of the tools the request `body` offers, and those of them its sender may call. A
+/// delegate shares its parent's list, and its first message names the ones a call to is refused.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn offered_and_callable_in(body: &str) -> (Vec<String>, Vec<String>) {
+    const LEAD: &str = "you cannot call them. A call to one is refused: ";
+    let request: serde_json::Value = serde_json::from_str(body).expect("a request");
+    let offered: Vec<String> = request["tools"]
+        .as_array()
+        .expect("the request offers tools")
+        .iter()
+        .map(|tool| {
+            tool["function"]["name"]
+                .as_str()
+                .expect("a tool name")
+                .to_string()
+        })
+        .collect();
+    let told = body
+        .split_once(LEAD)
+        .map(|(_, after)| after.split_once('.').map_or(after, |(names, _)| names))
+        .unwrap_or_default()
+        .replace(" and ", ", ");
+    let refused: Vec<&str> = told.split(", ").collect();
+    let callable = offered
+        .iter()
+        .filter(|tool| !refused.contains(&tool.as_str()))
+        .cloned()
+        .collect();
+    (offered, callable)
+}
+
+/// What the one delegate of `kind` a run starts is offered and may call, from the request the
+/// delegate sent. The run is held to an organization that lists `kind` alone where `held`, and to
+/// none otherwise.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn offered_to_the_delegate_of_a_run(kind: &str, held: bool) -> (Vec<String>, Vec<String>) {
+    let scratch = Scratch::new(&format!("swarm-record-organization-tools-{kind}-{held}"));
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let arguments = format!(r#"{{"kind":"{kind}","task":"{SOLO_TASK}"}}"#);
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            SOLO,
+            vec![
+                tool_request("spawn_agent", &arguments),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (SOLO_TASK, vec![reply_with(WORDS)]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.organization = held.then(|| bravebot_config::Organization {
+        name: "one-kind".to_string(),
+        agents: vec![kind.to_string()],
+        max_running: None,
+    });
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut task = Task::new(SOLO);
+    task.home = Some(scratch.path.clone());
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &task,
+        &mut Conversation::new(),
+        &mut asked,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+
+    let bodies: Vec<String> = received
+        .try_iter()
+        .filter(|body| body.contains(SOLO_TASK) && !body.contains(SOLO))
+        .collect();
+    assert_eq!(
+        bodies.len(),
+        1,
+        "one request from the {kind} delegate, held = {held}: {bodies:?}"
+    );
+    offered_and_callable_in(&bodies[0])
+}
+
+/// DELEGATE-82, DELEGATE-4: an organization changes which delegates a run may start and no
+/// capability of any of them. A delegate of each kind may call the same tools in a run held to an
+/// organization that lists its kind as in the same run held to none.
+///
+/// Rejects: a held run whose delegate holds another kind's capabilities or a tool its kind does
+/// not have, and a filter of the set that changes an entry it keeps.
+#[test]
+fn a_delegate_of_a_held_run_may_call_the_tools_its_kind_may_in_a_run_held_to_none() {
+    let _environment = own_the_environment();
+    for kind in ["reader", "checker", "worker"] {
+        let (offered, unheld) = offered_to_the_delegate_of_a_run(kind, false);
+        let (offered_held, held) = offered_to_the_delegate_of_a_run(kind, true);
+        assert_eq!(offered_held, offered, "the list a {kind} is sent");
+        assert_eq!(
+            held, unheld,
+            "a {kind} of a held run and of a run held to none"
+        );
+        // A reader holds no file write (DELEGATE-4), so the list it shares names a tool it may
+        // not call, and the two lists compared above are not the whole offer twice.
+        if kind == "reader" {
+            assert!(
+                offered.iter().any(|tool| tool == "write_file"),
+                "{offered:?}"
+            );
+            assert!(!held.iter().any(|tool| tool == "write_file"), "{held:?}");
+        }
+    }
+}
+
 /// DELEGATE-82: a held run's `maxRunning` refuses a delegate asked for while that many are running.
 ///
 /// Rejects: a turn that bounds its delegates by the turn's own figure and leaves the
