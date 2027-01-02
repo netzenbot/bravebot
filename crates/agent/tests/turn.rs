@@ -119009,6 +119009,244 @@ fn keeping_a_memory_offers_no_tool_the_kind_does_not_hold() {
     );
 }
 
+/// MEMORY-16: keeping the memory as records adds no tool. A run under a definition with
+/// `memoryRecords: true` holds exactly the tools a run under the same definition without the key
+/// holds, for a kind that writes and for one that does not. An addressed run is compared by the
+/// tools it is offered. A delegate is sent the list of the turn that started it, and its
+/// definition decides which of those it may call, so a delegate is compared by that list, by the
+/// tools its brief says it cannot call, and by how a call to each tool of the list is answered.
+/// The two definitions differ only in being told the format.
+///
+/// Rejects: a tool offered to a run because its definition keeps records, and a tool a delegate
+/// may call, or is told it may call, because its definition does.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the addressed and delegated halves compare the same two homes"
+)]
+#[test]
+fn keeping_records_offers_no_tool_the_definition_is_not_offered_without_them() {
+    /// What a delegate's brief says before it names the tools of its list that it cannot call.
+    const CANNOT_CALL: &str = "These tools are in your tool list and you cannot call them.";
+    /// What a run keeping records is told and a run keeping text is not.
+    const FORMAT: &str = "It is kept as dated records";
+
+    /// The `tools` array of a request.
+    fn tools(request: &str) -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(request).expect("a request")["tools"].clone()
+    }
+
+    /// The only request of a turn addressed to `notes-keeper` in `home`.
+    fn addressed_run(home: &Scratch, workspace: &Workspace) -> String {
+        let (endpoint, received) =
+            serve_by_marker(vec![("ADDRESSED-TASK", vec![reply_with("nothing yet")])]);
+        addressed_once(
+            &endpoint,
+            &received,
+            workspace,
+            &addressed("ADDRESSED-TASK", home, "notes-keeper"),
+        )
+    }
+
+    /// The last request of the delegate a planner starts from `notes-keeper` in `home`, whose
+    /// model answers with `replies`. It replays what every call the delegate made was answered
+    /// with. The turn that starts it offers every tool in full, so the list the delegate is sent
+    /// holds every tool that turn has.
+    fn delegated_run(home: &Scratch, workspace: &Workspace, replies: Vec<String>) -> String {
+        let (endpoint, received) = serve_by_marker(vec![
+            (
+                "DELEGATE-SOMETHING",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"notes-keeper","task":"CHECK-THE-NOTES"}"#,
+                    ),
+                    reply_with("nothing to add while it works"),
+                    reply_with("relayed"),
+                ],
+            ),
+            ("CHECK-THE-NOTES", replies),
+        ]);
+        turns::run_cancellable(
+            &config_for(&endpoint),
+            &bravebot_net::Egress::new(),
+            workspace,
+            &Task::new("DELEGATE-SOMETHING")
+                .offering_every_tool_in_full()
+                .with_home(Some(home.path.clone())),
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut RecordingSink::new(),
+            trusting_all_of(workspace),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect("turn runs");
+        every_request(&received)
+            .into_iter()
+            .rfind(|body| body.contains("CHECK-THE-NOTES") && !body.contains("DELEGATE-SOMETHING"))
+            .expect("the delegate never ran")
+    }
+
+    /// A reply that calls each of `names` once, in one round, with an argument no tool declares.
+    /// Most calls the delegate may not make are refused as one; `write_file`, `edit_file` and
+    /// every other call are refused for the argument. Nothing runs and nobody is asked.
+    fn calling_each(names: &[String]) -> String {
+        let calls: Vec<serde_json::Value> = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                serde_json::json!({
+                    "id": format!("probe-{index}"),
+                    "type": "function",
+                    "function": {"name": name, "arguments": r#"{"no_such_argument":true}"#},
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "model": "test-model",
+            "choices": [{"message": {"role": "assistant", "tool_calls": calls}}],
+        })
+        .to_string()
+    }
+
+    /// What each call of [`calling_each`] was answered with in `request`, beside the tool's name.
+    fn answers(request: &str, names: &[String]) -> Vec<(String, String)> {
+        let parsed: serde_json::Value = serde_json::from_str(request).expect("a request");
+        let messages = parsed["messages"].as_array().expect("messages");
+        names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let id = format!("probe-{index}");
+                let answer = messages
+                    .iter()
+                    .find(|message| message["role"] == "tool" && message["tool_call_id"] == id)
+                    .expect("a call the delegate made was not answered")["content"]
+                    .to_string();
+                (name.clone(), answer)
+            })
+            .collect()
+    }
+
+    /// The tools a delegate's brief says it cannot call.
+    fn told_it_cannot_call(request: &str) -> String {
+        said_in(request)
+            .split_once(CANNOT_CALL)
+            .and_then(|(_, tail)| tail.lines().next().map(str::to_string))
+            .unwrap_or_default()
+    }
+
+    for kind in ["reader", "worker"] {
+        let scratch = Scratch::new("records-no-tool");
+        let with_records = Scratch::new("records-no-tool-records");
+        let with_text = Scratch::new("records-no-tool-text");
+        define(
+            &with_records,
+            "notes-keeper",
+            &format!("kind: {kind}\nmemory: project\nmemoryRecords: true\n"),
+            "READ-NOTES",
+        );
+        define(
+            &with_text,
+            "notes-keeper",
+            &format!("kind: {kind}\nmemory: project\n"),
+            "READ-NOTES",
+        );
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+        let addressed_records = addressed_run(&with_records, &workspace);
+        let addressed_text = addressed_run(&with_text, &workspace);
+        assert!(
+            tools(&addressed_text)
+                .as_array()
+                .is_some_and(|tools| !tools.is_empty()),
+            "an addressed {kind} was offered no tool to compare"
+        );
+        assert_eq!(
+            tools(&addressed_records),
+            tools(&addressed_text),
+            "keeping records changed what an addressed {kind} was offered"
+        );
+        // The key is read: the two definitions differ, and only in what the run is told.
+        assert!(
+            said_in(&addressed_records).contains(FORMAT),
+            "an addressed {kind} keeping records was not told the format"
+        );
+        assert!(
+            !said_in(&addressed_text).contains(FORMAT),
+            "an addressed {kind} keeping text was told the format"
+        );
+
+        // The names in the list a delegate is sent, read from a delegate that calls nothing, so
+        // the delegates compared below can be made to call each of them.
+        let names: Vec<String> = tools(&delegated_run(
+            &with_text,
+            &workspace,
+            vec![reply_with("nothing kept")],
+        ))
+        .as_array()
+        .expect("a delegate's tool list")
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_string))
+        .collect();
+        let calling = || vec![calling_each(&names), reply_with("nothing kept")];
+        let delegated_records = delegated_run(&with_records, &workspace, calling());
+        let delegated_text = delegated_run(&with_text, &workspace, calling());
+
+        assert!(
+            !names.is_empty(),
+            "a delegated {kind} was sent no tool to compare"
+        );
+        assert_eq!(
+            tools(&delegated_records),
+            tools(&delegated_text),
+            "keeping records changed the list a delegated {kind} was sent"
+        );
+
+        let cannot_text = told_it_cannot_call(&delegated_text);
+        assert!(
+            !cannot_text.is_empty(),
+            "the brief of a delegated {kind} names no tool it cannot call, so there is nothing \
+             to compare"
+        );
+        assert_eq!(
+            told_it_cannot_call(&delegated_records),
+            cannot_text,
+            "keeping records changed which tools a delegated {kind} is told it cannot call"
+        );
+
+        let answered_records = answers(&delegated_records, &names);
+        let answered_text = answers(&delegated_text, &names);
+        let refused = answered_text
+            .iter()
+            .filter(|(name, answer)| answer.contains(&format!("delegate may not call {name};")))
+            .count();
+        assert!(
+            0 < refused && refused < names.len(),
+            "the answers do not tell a tool a delegated {kind} may call from one it may not: \
+             {answered_text:?}"
+        );
+        let differing: Vec<_> = answered_records
+            .iter()
+            .zip(&answered_text)
+            .filter(|(records, text)| records != text)
+            .collect();
+        assert!(
+            differing.is_empty(),
+            "keeping records changed how a call by a delegated {kind} is answered: {differing:?}"
+        );
+        // The key reaches the delegate too, so the two delegates differ in their definitions.
+        assert!(
+            said_in(&delegated_records).contains(FORMAT),
+            "a delegated {kind} keeping records was not told the format"
+        );
+        assert!(
+            !said_in(&delegated_text).contains(FORMAT),
+            "a delegated {kind} keeping text was told the format"
+        );
+    }
+}
+
 /// MEMORY-4 for a delegate: a planner's spawn of a definition keeping a memory is a run under
 /// that definition too, so its own prompt says where the memory is.
 #[test]
@@ -119138,6 +119376,152 @@ fn a_run_under_a_definition_keeping_records_is_told_the_format() {
             "{delegated_run}"
         );
     }
+}
+
+/// MEMORY-16. A memory that began as text with no record line takes records a run adds at its end
+/// with the file tools the run holds. The person's command then reads the first record as
+/// holding, and once a second record supersedes it, reads the first for a date before the second
+/// starts and the second for a date after. The text written before any record stays in the file
+/// and is read back beside the records each time.
+///
+/// Rejects: a record line that follows text with no dates left unread, `supersedes` ignored, the
+/// older text dropped once a record is added, and a memory withheld from the person's command
+/// after the run's own write to it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "two turns and the reads between them are one history"
+)]
+#[test]
+fn records_a_run_adds_to_a_memory_kept_as_text_are_read_back_as_of_a_date() {
+    use bravebot_agent::memory::records::{Parsed, Person};
+    use bravebot_core::permissions::Permissions;
+
+    const MEMORY: &str = ".bravebot/memory/notes-keeper.md";
+    const NOTE: &str = "an older note with no dates\n";
+    const FIRST_LINE: &str = "<!-- record valid_from=2026-01-01 -->\n";
+    const FIRST_TEXT: &str = "The staging server listens on port 8000.\n";
+    const SECOND: &str = "<!-- record valid_from=2026-03-01 supersedes=1 -->\n\
+        The staging server listens on port 9000.\n";
+
+    let scratch = Scratch::new("memory-records-added");
+    let home = Scratch::new("memory-records-added-home");
+    define(
+        &home,
+        "notes-keeper",
+        "kind: worker\nmemory: project\nmemoryRecords: true\n",
+        "KEEP-NOTES",
+    );
+    std::fs::create_dir_all(scratch.path.join(".bravebot/memory")).expect("a memory directory");
+    let file = scratch.path.join(MEMORY);
+    std::fs::write(&file, NOTE).expect("a memory kept as text");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    // A run reads its memory, then adds after the file's last line, as it is told to.
+    let reading = || tool_request_2("read_file", &json!({ "path": MEMORY }).to_string());
+    let adding = |last: &str, added: &str| {
+        tool_request_2(
+            "edit_file",
+            &json!({ "path": MEMORY, "old_text": last, "new_text": format!("{last}{added}") })
+                .to_string(),
+        )
+    };
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "FIRST-RECORD-TASK",
+            vec![
+                reading(),
+                adding(NOTE, &format!("{FIRST_LINE}{FIRST_TEXT}")),
+                reply_with("kept"),
+            ],
+        ),
+        (
+            "SECOND-RECORD-TASK",
+            vec![reading(), adding(FIRST_TEXT, SECOND), reply_with("kept")],
+        ),
+    ]);
+    // One addressed turn in a session of its own, answering with the map it left.
+    let a_run = |prompt: &str| {
+        turns::run_cancellable(
+            &config_for(&endpoint),
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &addressed(prompt, &home, "notes-keeper"),
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut RecordingSink::new(),
+            trusting_all_of(&workspace),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect("turn runs")
+        .trust
+    };
+    // The memory as `/memory show notes-keeper` reads it under `trust`: listed from the
+    // definition, and parsed only where the map trusts the file.
+    let read_back = |trust: &bravebot_core::trust::TrustStore| -> Parsed {
+        let kept = workspace.clone().keeping_memories(Some(home.path.clone()));
+        let listed = bravebot_agent::agents::memories(
+            &kept,
+            Some(&home.path),
+            trust,
+            Permissions::default(),
+            &mut RecordingSink::new(),
+        )
+        .into_iter()
+        .find(|listed| listed.name == "notes-keeper")
+        .expect("the definition's memory is listed");
+        Person {
+            workspace: &kept,
+            home: Some(&home.path),
+            permissions: Permissions::default(),
+        }
+        .show(trust, &listed)
+        .expect("the memory is read as records")
+    };
+    let holding = |parsed: &Parsed, date: &str| -> Vec<(usize, String)> {
+        parsed
+            .holding_on(date)
+            .iter()
+            .map(|record| (record.id, record.body.clone()))
+            .collect()
+    };
+    let first = (1, "The staging server listens on port 8000.".to_string());
+    let second = (2, "The staging server listens on port 9000.".to_string());
+    let note = vec!["an older note with no dates".to_string()];
+
+    let trust = a_run("FIRST-RECORD-TASK");
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("the memory"),
+        format!("{NOTE}{FIRST_LINE}{FIRST_TEXT}"),
+        "the run's edit did not add the first record after the older text"
+    );
+    let one = read_back(&trust);
+    assert_eq!(
+        holding(&one, "2026-04-01"),
+        vec![first.clone()],
+        "a record added after text with no dates is not read as holding"
+    );
+    assert_eq!(one.notes, note, "the older text was not read back");
+
+    let trust = a_run("SECOND-RECORD-TASK");
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("the memory"),
+        format!("{NOTE}{FIRST_LINE}{FIRST_TEXT}{SECOND}"),
+        "the run's edit did not add the second record at the end"
+    );
+    let two = read_back(&trust);
+    assert_eq!(
+        holding(&two, "2026-02-01"),
+        vec![first],
+        "a date before the second record starts does not read the first"
+    );
+    assert_eq!(
+        holding(&two, "2026-04-01"),
+        vec![second],
+        "a date after the second record starts does not read it alone"
+    );
+    assert_eq!(two.notes, note, "the older text was not read back");
+    assert_eq!(two.unread_lines, 0, "a line the run added was not read");
 }
 
 /// One turn reading the memory of `notes-keeper`, in a session with the state directory `home`.

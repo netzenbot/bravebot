@@ -1023,6 +1023,8 @@ tool [MEMORY-6](#MEMORY-6) says a memory does not add.
 `verified-by: bravebot_agent::memory::records::a_line_that_cannot_be_read_is_kept_as_text`
 `verified-by: bravebot_agent::agents::a_definition_keeps_records_only_beside_a_memory`
 `verified-by: bravebot_agent::turn::a_run_under_a_definition_keeping_records_is_told_the_format`
+`verified-by: bravebot_agent::turn::keeping_records_offers_no_tool_the_definition_is_not_offered_without_them`
+`verified-by: bravebot_agent::turn::records_a_run_adds_to_a_memory_kept_as_text_are_read_back_as_of_a_date`
 
 <a id="MEMORY-17"></a>
 ### MEMORY-17: a person may read a record memory as of a date and delete a record
