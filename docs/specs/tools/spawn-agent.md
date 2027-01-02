@@ -180,7 +180,8 @@ string entry is. `after` is the position, counting from 1, of an earlier entry o
 and makes the entry wait for that entry's delegate to finish
 ([DELEGATE-78](../delegation.md#DELEGATE-78)). A string entry waits for nothing.
 A key an object leaves out takes the call's value: the call's `kind`, and the
-call's `model`, `effort` and `budget` where the call names any. An entry's `model` and `effort`
+call's `model`, `effort` and `budget` where the call names any. The text of `each` names every key
+an object may hold and says that the call's values apply to a key left out. An entry's `model` and `effort`
 replace, for that delegate, the call's string or the call's list element at the entry's position
 ([AGENT-9](#AGENT-9)), and its `budget` and `kind` are read as the call's are
 ([AGENT-7](#AGENT-7), [AGENT-1](#AGENT-1)). An object holds no other key: `goal`, `stop`, `temperature`,
@@ -228,6 +229,7 @@ field turning one sentence into an unbounded number of runs at once is worth a b
 `verified-by: bravebot_agent::turn::a_fan_out_that_meets_the_reserve_part_way_starts_what_fits_and_says_what_did_not`
 `verified-by: bravebot_agent::turn::a_fan_out_that_names_no_delegate_is_refused_and_starts_nothing`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_each_field_says_one_call_starts_at_most_the_fan_out_limit`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_each_field_names_every_key_of_an_entry_and_says_the_calls_values_apply_to_a_key_left_out`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::an_empty_each_is_refused_with_a_sentence_saying_it_was_empty`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_delegate_is_told_the_shared_task_followed_by_its_own_entry`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_object_starts_delegates_of_different_kinds`
@@ -462,6 +464,7 @@ carries it.
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_model_outside_the_set_is_refused_and_starts_none`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_model_replaces_the_calls_model_at_its_position`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_effort_replaces_the_calls_effort_at_its_position`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_model_and_effort_replace_the_calls_list_element_at_its_position`
 `verified-by: bravebot_agent::turn::a_list_with_one_model_or_effort_a_call_may_not_name_starts_no_delegate`
 `verified-by: bravebot_core::policy::a_calls_other_models_are_checked_with_its_first_delegate`
 `verified-by: bravebot_config::lib::the_default_model_is_checked_as_it_is_sent_and_not_as_model_names_maps_it`

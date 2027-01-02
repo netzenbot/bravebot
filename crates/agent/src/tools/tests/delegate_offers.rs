@@ -2362,6 +2362,51 @@ fn the_each_field_says_one_call_starts_at_most_the_fan_out_limit() {
     );
 }
 
+/// AGENT-5: the text of `each` is where a planner reads that an entry may be an object, since the
+/// entry's properties in the schema carry no text of their own. A planner not told the keys writes
+/// one call for each kind or model, and one not told that the call's values apply to a key left
+/// out repeats them in every entry.
+///
+/// Rejects: a text that does not say an entry may be an object, one that leaves out a key the
+/// parser takes, and one that names the keys without saying the call's values apply to a key
+/// left out.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn the_each_field_names_every_key_of_an_entry_and_says_the_calls_values_apply_to_a_key_left_out() {
+    let tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &bravebot_core::delegate::Definitions::default(),
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let spawn = tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate");
+    let described = spawn.function.parameters["properties"]["each"]["description"]
+        .as_str()
+        .expect("a description");
+
+    let (_, about_an_object) = described.split_once("an object").unwrap_or_else(|| {
+        panic!("the text of each does not say an entry may be an object: {described}")
+    });
+    let words: Vec<&str> = about_an_object
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .collect();
+    for key in ENTRY_FIELDS {
+        assert!(
+            words.contains(&key),
+            "the text of each does not name the key '{key}' of an entry: {described}"
+        );
+    }
+    assert!(
+        about_an_object.contains("else the call's apply"),
+        "the text does not say the call's values apply to a key left out: {described}"
+    );
+}
+
 /// CHECKOUT-1, CHECKOUT-23: the planner is offered two values for `isolation`, and told that the
 /// second also carries the working directory's changes and what for.
 #[test]
@@ -3218,6 +3263,36 @@ fn each_entry_effort_replaces_the_calls_effort_at_its_position() {
             "each": [{"effort": "high"}, {"effort": "bogus"}]
         }),
         "error: entry 2 of 'each' must give 'effort' as one of",
+    );
+}
+
+/// AGENT-5, AGENT-9. A call that gives `model` and `effort` as lists names one value for each
+/// delegate, and an entry that names its own replaces the list element at its own position and no
+/// other. An entry that names none keeps its element, and `inherit` in an entry leaves the
+/// definition's in place of the element. Rejects: an implementation that takes the call's list
+/// over an entry's own value, one that applies an entry's value to every delegate or to the next
+/// position, one that moves the later elements along by one, and one that keeps the list element
+/// where the entry said `inherit`.
+#[test]
+fn each_entry_model_and_effort_replace_the_calls_list_element_at_its_position() {
+    assert_eq!(
+        delegates_ran_on(&json!({
+            "kind": "migrator", "task": "x",
+            "model": ["opus", "opus", "sonnet", "sonnet"],
+            "effort": ["medium", "high", "xhigh", "medium"],
+            "each": [
+                {"model": "sonnet"},
+                {"effort": "max"},
+                "c",
+                {"task": "d", "model": "inherit", "effort": "inherit"}
+            ]
+        })),
+        ran(&[
+            (Some("sonnet"), Some("medium")),
+            (Some("opus"), Some("max")),
+            (Some("sonnet"), Some("xhigh")),
+            (Some("haiku"), Some("low")),
+        ])
     );
 }
 
